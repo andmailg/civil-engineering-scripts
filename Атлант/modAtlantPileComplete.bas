@@ -58,6 +58,7 @@ Private Type TIn
     TopSoil As String
     Ksoil As Double
     FixedHead As Boolean
+    SteelOnly As Boolean    ' режим «только сталь»: сечение = стальная штанга (СТО п. 6.4.1, 6.4.3)
 End Type
 
 Private Type TOut
@@ -86,6 +87,9 @@ Private Type TOut
     Psi As Double
     Kused As Double
     AlphaE As Double
+    Nu As Double
+    KN As Double
+    KM As Double
 End Type
 
 ' ------------------------------------------------------------------------------
@@ -102,10 +106,12 @@ Public Function CheckAtlantStrength(ByVal D_pile_mm As Double, _
                                     Optional ByVal FreeLen_m As Double = 0#, _
                                     Optional ByVal Corr_mm As Double = 0#, _
                                     Optional ByVal Gamma_cb As Double = 0.85, _
-                                    Optional ByVal IsLongTerm As Variant = True) As Variant
+                                    Optional ByVal IsLongTerm As Variant = True, _
+                                    Optional ByVal SteelOnly As Variant = False) As Variant
     On Error GoTo ErrHandler
     Dim p As TIn, o As TOut
     InitIn p
+    p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
     p.N = N_kN: p.M = M_kNm: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
     p.Corr = Corr_mm: p.GammaCb = Gamma_cb: p.LongTerm = ToBool(IsLongTerm, True)
@@ -123,10 +129,12 @@ Public Function CheckAtlantShearQ(ByVal D_pile_mm As Double, _
                                   ByVal N_kN As Double, _
                                   ByVal Q_kN As Double, _
                                   Optional ByVal Corr_mm As Double = 0#, _
-                                  Optional ByVal Gamma_cb As Double = 0.85) As Variant
+                                  Optional ByVal Gamma_cb As Double = 0.85, _
+                                    Optional ByVal SteelOnly As Variant = False) As Variant
     On Error GoTo ErrHandler
     Dim p As TIn, o As TOut
     InitIn p
+    p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
     p.N = N_kN: p.Q = Q_kN: p.Corr = Corr_mm: p.GammaCb = Gamma_cb
     If Not CalcSection(p, o) Then CheckAtlantShearQ = o.ErrMsg: Exit Function
@@ -146,10 +154,12 @@ Public Function CalcAtlantCrackWidth(ByVal D_pile_mm As Double, _
                                      Optional ByVal FreeLen_m As Double = 0#, _
                                      Optional ByVal Corr_mm As Double = 0#, _
                                      Optional ByVal IsLongTerm As Variant = True, _
-                                     Optional ByVal LoadFactor As Double = 1#) As Variant
+                                     Optional ByVal LoadFactor As Double = 1#, _
+                                    Optional ByVal SteelOnly As Variant = False) As Variant
     On Error GoTo ErrHandler
     Dim p As TIn, o As TOut
     InitIn p
+    p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
     p.N = N_kN: p.M = M_kNm: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
     p.Corr = Corr_mm: p.LongTerm = ToBool(IsLongTerm, True): p.LoadFactor = LoadFactor
@@ -234,7 +244,8 @@ Public Function SelectAtlantRod(ByVal D_pile_mm As Double, _
                                 Optional ByVal K_soil_kNm4 As Double = 0#, _
                                 Optional ByVal IsFixedHead As Variant = False, _
                                 Optional ByVal u_ult_mm As Double = 0#, _
-                                Optional ByVal LoadFactor As Double = 1#) As Variant
+                                Optional ByVal LoadFactor As Double = 1#, _
+                                    Optional ByVal SteelOnly As Variant = False) As Variant
     On Error GoTo ErrHandler
     Dim rods As Variant
     rods = Array("30х8", "42х8", "42х10", "57х6", "57х8", "57х10", _
@@ -243,6 +254,7 @@ Public Function SelectAtlantRod(ByVal D_pile_mm As Double, _
     doLat = (Trim(TopSoilType) <> "" Or K_soil_kNm4 > 0#)
     For idx = LBound(rods) To UBound(rods)
         InitIn p
+        p.SteelOnly = ToBool(SteelOnly, False)
         p.Dp = D_pile_mm: p.RodName = CStr(rods(idx)): p.ConcName = ConcreteClass
         p.N = N_kN: p.M = M_kNm: p.Q = Q_kN: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
         p.Corr = Corr_mm: p.GammaCb = Gamma_cb: p.LongTerm = ToBool(IsLongTerm, True)
@@ -283,10 +295,12 @@ Public Function ReportAtlantPile(ByVal D_pile_mm As Double, _
                                  Optional ByVal Gamma_cb As Double = 0.85, _
                                  Optional ByVal IsLongTerm As Variant = True, _
                                  Optional ByVal LoadFactor As Double = 1#, _
-                                 Optional ByVal LineNo As Long = 0) As Variant
+                                 Optional ByVal LineNo As Long = 0, _
+                                    Optional ByVal SteelOnly As Variant = False) As Variant
     On Error GoTo ErrHandler
     Dim p As TIn, o As TOut
     InitIn p
+    p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
     p.N = N_kN: p.M = M_kNm: p.Q = Q_kN: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
     p.Corr = Corr_mm: p.GammaCb = Gamma_cb: p.LongTerm = ToBool(IsLongTerm, True)
@@ -617,6 +631,27 @@ Private Function CalcSection(ByRef p As TIn, ByRef o As TOut) As Boolean
     Dim RbD As Double: RbD = cc.Rb * gb1 * p.GammaCb
     Dim RbtD As Double: RbtD = cc.Rbt * gb1 * p.GammaCb
 
+    ' --- РЕЖИМ «ТОЛЬКО СТАЛЬ»: штанга без учета раствора (СТО п. 6.4.1, 6.4.3) ---
+    If p.SteelOnly Then
+        Dim RdSt As Double, Wst As Double
+        RdSt = 0.95 * Ry / 1.5                                   ' gamma_c / gamma_m
+        Wst = PI * (Deff ^ 4 - rd.Din ^ 4) / (32# * Deff)        ' упругий момент сопротивления, мм3
+        o.Nu = 0.95 * (Ry * AsEff / 1000#) / 1.5                 ' кН
+        o.Mult = RdSt * Wst / 1000000#                           ' кН*м
+        o.QbMin = 0.58 * RdSt * AsEff / 2# / 1000#               ' Qu, кН (tau = 2Q/A <= 0,58*Rd)
+        o.L0 = 0#: o.Ncr = 999999#: o.Eta = 1#: o.Unstable = False
+        o.Mdes = Abs(p.M)
+        o.KN = Abs(p.N) / o.Nu
+        o.KM = o.Mdes / o.Mult
+        o.Kstr = o.KN + o.KM
+        o.Tau = 2# * Abs(p.Q) * 1000# / AsEff
+        o.RsShear = 0.58 * RdSt
+        o.KQ = Abs(p.Q) / o.QbMin
+        o.Mcrc = 0#: o.Xc = 0#: o.SigS = 0#: o.Acrc = 0#
+        CalcSection = True
+        Exit Function
+    End If
+
     ' --- 1. Продольный изгиб ---
     Dim l0 As Double
     If p.Esoil < 2# Then
@@ -817,6 +852,17 @@ Private Function BuildLines(ByRef p As TIn, ByRef o As TOut, ByVal acrcUlt As Do
     Dim Ncr_s As String
     If o.Ncr >= 999999# Then Ncr_s = "-" Else Ncr_s = Format(o.Ncr, "0.0") & " кН"
     L(1) = "=== ОТЧЕТ ПО СВАЕ АТЛАНТ d=" & Format(p.Dp, "0") & " мм (штанга " & p.RodName & ", " & p.ConcName & ") ==="
+    If p.SteelOnly Then
+        L(1) = "=== ОТЧЕТ ПО СВАЕ АТЛАНТ: РЕЖИМ «ТОЛЬКО СТАЛЬ» (штанга " & p.RodName & ", раствор и грунт не учитываются) ==="
+        L(2) = "1. Расчетные характеристики (СТО п. 6.4.1, 6.4.3: gamma_c = 0,95; gamma_m = 1,5):"
+        L(3) = "   Rd = " & Format(o.RsShear / 0.58, "0.0") & " МПа; Nu = " & Format(o.Nu, "0.0") & " кН; Mu = " & Format(o.Mult, "0.000") & " кН*м; Qu = " & Format(o.QbMin, "0.0") & " кН"
+        L(4) = "2. Прочность при совместном действии N и M: K = |N|/Nu + M/Mu <= 1:"
+        L(5) = "   |N|/Nu = " & Format(o.KN, "0.000") & "; M/Mu = " & Format(o.KM, "0.000") & "; K = " & Format(o.Kstr, "0.000") & " -> " & PassTxt(o.Kstr <= 1#)
+        L(6) = "3. Поперечная сила Q (tau = 2Q/A <= 0,58*Rd):"
+        L(7) = "   tau = " & Format(o.Tau, "0.0") & " МПа (0,58*Rd = " & Format(o.RsShear, "0.0") & " МПа); K_Q = " & Format(o.KQ, "0.000") & " -> " & PassTxt(o.KQ <= 1#)
+        L(8) = "4. Продольный изгиб и трещиностойкость в режиме «только сталь» не проверяются."
+        L(9) = "": L(10) = ""
+    Else
     L(2) = "1. Продольный изгиб (СП 63.13330, п. 8.1.15):"
     L(3) = "   l0 = " & Format(o.L0 / 1000#, "0.00") & " м; Ncr = " & Ncr_s & "; eta = " & Format(o.Eta, "0.000") & _
            "; M_расч = " & Format(o.Mdes, "0.00") & " кН*м"
@@ -828,10 +874,11 @@ Private Function BuildLines(ByRef p As TIn, ByRef o As TOut, ByVal acrcUlt As Do
     L(8) = "4. Трещиностойкость (II ГПС, нормативные нагрузки = расчетные / " & Format(p.LoadFactor, "0.00") & "):"
     L(9) = "   M_crc = " & Format(o.Mcrc, "0.00") & " кН*м; x = " & Format(o.Xc, "0.0") & " мм; sigma_s = " & Format(o.SigS, "0.0") & " МПа"
     L(10) = "   a_crc = " & Format(o.Acrc, "0.000") & " мм (пред. " & Format(acrcUlt, "0.00") & " мм) -> " & PassTxt(o.Acrc <= acrcUlt)
+    End If
     L(11) = "5. Несущая способность по грунту и тяге (СТО п. 6.4):"
     L(12) = "   Fd = " & Format(o.FdTot, "0.0") & " кН (только боковая поверхность, пята не учитывается)"
     L(13) = "   Am = " & Format(o.Am, "0.0") & " кН; Ap_доп = " & Format(o.Ap, "0.0") & " кН (N = " & Format(p.N, "0.0") & " кН) -> " & PassTxt(Abs(p.N) <= o.Ap)
-    L(14) = "6. Горизонтальные деформации головы сваи (прил. В СП 24.13330):"
+    L(14) = "6. Горизонтальные деформации головы сваи (прил. В СП 24.13330; по составному сечению):"
     L(15) = "   K = " & Format(o.Kused, "0") & " кН/м4; alpha_eps = " & Format(o.AlphaE, "0.000") & " 1/м; u0 = " & _
             Format(o.U0, "0.00") & " мм (psi0 = " & Format(o.Psi, "0.0000") & " рад)"
     L(16) = ""
@@ -874,7 +921,7 @@ Public Sub CreateAtlantCalculationSheet()
     ws.Columns("I").ColumnWidth = 46
     ws.Columns("J").ColumnWidth = 22
     ws.Columns("K").ColumnWidth = 12
-    ws.Columns("M:S").ColumnWidth = 14
+    ws.Columns("M:T").ColumnWidth = 14
 
     With ws.Range("B2:K2")
         .Merge
@@ -898,8 +945,9 @@ Public Sub CreateAtlantCalculationSheet()
     ws.Range("R4").Value = "Коррозия, мм": ws.Range("R5").Value = 0: ws.Range("R6").Value = 0.9
     ws.Range("R7").Value = 1.5: ws.Range("R8").Value = 2.9
     PutList ws, "S", Array("Да/Нет", "Да", "Нет")
-    ws.Range("M4:S4").Font.Bold = True
-    ws.Range("M3:S12").Font.Color = RGB(120, 120, 120)
+    PutList ws, "T", Array("Режим сечения", "Сталь+раствор", "Только сталь")
+    ws.Range("M4:T4").Font.Bold = True
+    ws.Range("M3:T12").Font.Color = RGB(120, 120, 120)
 
     FormatSectionHeader ws.Range("B4:D4"), "1. ИСХОДНЫЕ ДАННЫЕ И НАГРУЗКИ"
     Dim inputs As Variant
@@ -921,7 +969,8 @@ Public Sub CreateAtlantCalculationSheet()
         Array("Постоянная конструкция (> 2 лет)", "Да", "Да/Нет"), _
         Array("Глубина коррозии на сторону (п. 5.3.4 СТО)", 0, "мм"), _
         Array("Учет длительного действия нагрузки", "Да", "Да/Нет"), _
-        Array("Средний gamma_f (норм. нагрузки = расчетные / gamma_f; 1 = уже норм.)", 1.15, "-"))
+        Array("Средний gamma_f (норм. нагрузки = расчетные / gamma_f; 1 = уже норм.)", 1.15, "-"), _
+        Array("Режим расчета сечения (Сталь+раствор / Только сталь)", "Сталь+раствор", "-"))
     Dim r As Long, idx As Long
     r = 5
     For idx = LBound(inputs) To UBound(inputs)
@@ -946,6 +995,7 @@ Public Sub CreateAtlantCalculationSheet()
     AddDropDown ws.Range("C19"), "=$S$5:$S$6"
     AddDropDown ws.Range("C20"), "=$R$5:$R$8"
     AddDropDown ws.Range("C21"), "=$S$5:$S$6"
+    AddDropDown ws.Range("C23"), "=$T$5:$T$6"
 
     FormatSectionHeader ws.Range("F4:G4"), "2. ГРУНТЫ ПО СТВОЛУ (СТО табл. 6.2)"
     ws.Range("F5").Value = "Тип грунта"
@@ -984,13 +1034,13 @@ Public Sub CreateAtlantCalculationSheet()
     Dim results As Variant
     results = Array( _
         Array("Рекомендуемая мин. штанга (автоподбор)", _
-              "=SelectAtlantRod(C5,C7,C9,C10,C11,F6:F11,G6:G11,C12,C13,C17,C18,C19,C20,C8,C21,C14,C15,C16,0,C22)", "-", "General"), _
+              "=SelectAtlantRod(C5,C7,C9,C10,C11,F6:F11,G6:G11,C12,C13,C17,C18,C19,C20,C8,C21,C14,C15,C16,0,C22,(C23=""Только сталь""))", "-", "General"), _
         Array("Коэф. использования прочности на изгиб K_пр", _
-              "=CheckAtlantStrength(C5,C6,C7,C9,C10,C17,C18,C20,C8,C21)", "<= 1,00", "0.000"), _
+              "=CheckAtlantStrength(C5,C6,C7,C9,C10,C17,C18,C20,C8,C21,(C23=""Только сталь""))", "<= 1,00", "0.000"), _
         Array("Коэф. использования на поперечную силу K_Q", _
-              "=CheckAtlantShearQ(C5,C6,C7,C9,C11,C20,C8)", "<= 1,00", "0.000"), _
+              "=CheckAtlantShearQ(C5,C6,C7,C9,C11,C20,C8,(C23=""Только сталь""))", "<= 1,00", "0.000"), _
         Array("Ширина раскрытия трещин a_crc", _
-              "=CalcAtlantCrackWidth(C5,C6,C7,C9,C10,C17,C18,C20,C21,C22)", "мм", "0.000"), _
+              "=CalcAtlantCrackWidth(C5,C6,C7,C9,C10,C17,C18,C20,C21,C22,(C23=""Только сталь""))", "мм", "0.000"), _
         Array("Несущая способность по грунту Fd (боковая поверхность)", _
               "=CalcAtlantSoilLayeredFd(C5,C6,F6:F11,G6:G11,C19,FALSE,C20)", "кН", "0.0"), _
         Array("Допускаемая осевая нагрузка на сваю Ap", _
@@ -1028,7 +1078,7 @@ Public Sub CreateAtlantCalculationSheet()
             .Font.Size = 9.5
             .Interior.Color = RGB(249, 250, 252)
         End With
-        ws.Range("F" & r).Formula = rep & (r - 14) & ")"
+        ws.Range("F" & r).Formula = rep & (r - 14) & ",(C23=""Только сталь""))"
     Next r
     ApplyThinBorders ws.Range("F15:K31")
 
