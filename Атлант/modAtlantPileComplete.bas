@@ -330,6 +330,34 @@ ErrHandler:
     ReportAtlantPile = "Ошибка формирования отчета"
 End Function
 
+' 8. Характеристики штанги для режима «только сталь» (используются макросом формирования записки).
+'    prop: "Nu" (кН), "Mu" (кН*м), "Qu" (кН), "Rd" (МПа), "Ry" (МПа), "A" (мм2, с коррозией),
+'          "A0" (мм2, номинал), "W" (мм3), "As" (кН), "Dout", "Din" (мм)
+Public Function AtlantSteelProp(ByVal RodType As String, ByVal Corr_mm As Double, ByVal prop As String) As Variant
+    Dim rd As TRod
+    If Not GetRod(RodType, rd) Then AtlantSteelProp = "Ошибка: неизвестная штанга": Exit Function
+    Dim Deff As Double: Deff = rd.Dout - 2# * Corr_mm
+    If Deff <= rd.Din Then AtlantSteelProp = "Ошибка: сечение съедено коррозией": Exit Function
+    Dim Ry As Double: Ry = rd.Ns * 1000# / rd.Area
+    Dim Aeff As Double: Aeff = PI * (Deff ^ 2 - rd.Din ^ 2) / 4#
+    Dim W As Double: W = PI * (Deff ^ 4 - rd.Din ^ 4) / (32# * Deff)
+    Dim RdSt As Double: RdSt = 0.95 * Ry / 1.5
+    Select Case LCase(Trim(prop))
+        Case "nu": AtlantSteelProp = 0.95 * (Ry * Aeff / 1000#) / 1.5
+        Case "mu": AtlantSteelProp = RdSt * W / 1000000#
+        Case "qu": AtlantSteelProp = 0.58 * RdSt * Aeff / 2# / 1000#
+        Case "rd": AtlantSteelProp = RdSt
+        Case "ry": AtlantSteelProp = Ry
+        Case "a": AtlantSteelProp = Aeff
+        Case "a0": AtlantSteelProp = rd.Area
+        Case "w": AtlantSteelProp = W
+        Case "as": AtlantSteelProp = Ry * Aeff / 1000#
+        Case "dout": AtlantSteelProp = rd.Dout
+        Case "din": AtlantSteelProp = rd.Din
+        Case Else: AtlantSteelProp = "Ошибка: свойство"
+    End Select
+End Function
+
 ' ------------------------------------------------------------------------------
 ' ЧАСТЬ 2. ЯДРО ВЫЧИСЛЕНИЙ
 ' ------------------------------------------------------------------------------
@@ -581,23 +609,23 @@ Private Sub CrackedState(ByVal Dp As Double, ByVal Deff As Double, ByVal Din As 
     Dim nred As Double: nred = ES_MPA / (EB_RED_K * Eb)
     Dim Rp As Double: Rp = Dp / 2#
     Dim lo As Double, hi As Double, xc As Double
-    Dim S As Double, I2 As Double, Mx As Double, f As Double, aeq As Double
+    Dim S As Double, Isum As Double, Mx As Double, f As Double, aeq As Double
     Dim it As Long, i As Long
     lo = 0.01 * Dp: hi = 0.99 * Dp
     For it = 1 To 41
         If it <= 40 Then xc = 0.5 * (lo + hi) Else xc = 0.5 * (lo + hi)
-        S = 0#: I2 = 0#
+        S = 0#: Isum = 0#
         For i = 1 To n
             If yy(i) <= xc Then aeq = aConc(i) + nred * aSteel(i) Else aeq = nred * aSteel(i)
             S = S + aeq * (xc - yy(i))
-            I2 = I2 + aeq * (xc - yy(i)) ^ 2
+            Isum = Isum + aeq * (xc - yy(i)) ^ 2
         Next i
         If it <= 40 Then
             If N_N <= 1# Then
                 f = S
             Else
                 Mx = M_Nmm - N_N * (Rp - xc)
-                f = S * Mx - N_N * I2
+                f = S * Mx - N_N * Isum
             End If
             If f < 0# Then lo = xc Else hi = xc
         End If
@@ -606,7 +634,7 @@ Private Sub CrackedState(ByVal Dp As Double, ByVal Deff As Double, ByVal Din As 
     Dim ybot As Double: ybot = Rp + Deff / 2#
     sig_out = 0#
     If N_N <= 1# Then
-        If I2 > 0# Then sig_out = nred * (M_Nmm / I2) * (ybot - xc)
+        If Isum > 0# Then sig_out = nred * (M_Nmm / Isum) * (ybot - xc)
     Else
         If S > 0# Then sig_out = nred * (N_N / S) * (ybot - xc)
     End If
@@ -627,9 +655,9 @@ Private Function CalcSection(ByRef p As TIn, ByRef o As TOut) As Boolean
     Dim Isteel As Double: Isteel = PI * (Deff ^ 4 - rd.Din ^ 4) / 64#
     Dim Iconc As Double: Iconc = PI * p.Dp ^ 4 / 64# - Isteel
     Dim Aconc As Double: Aconc = PI * p.Dp ^ 2 / 4# - AsEff
-    Dim gb1 As Double: gb1 = IIf(p.LongTerm, 0.9, 1#)
-    Dim RbD As Double: RbD = cc.Rb * gb1 * p.GammaCb
-    Dim RbtD As Double: RbtD = cc.Rbt * gb1 * p.GammaCb
+    Dim gbLong As Double: gbLong = IIf(p.LongTerm, 0.9, 1#)
+    Dim RbD As Double: RbD = cc.Rb * gbLong * p.GammaCb
+    Dim RbtD As Double: RbtD = cc.Rbt * gbLong * p.GammaCb
 
     ' --- РЕЖИМ «ТОЛЬКО СТАЛЬ»: штанга без учета раствора (СТО п. 6.4.1, 6.4.3) ---
     If p.SteelOnly Then
@@ -738,14 +766,14 @@ Private Function CalcSection(ByRef p As TIn, ByRef o As TOut) As Boolean
         If o.SigS <= 0# Then
             o.Acrc = 0#
         Else
-            Dim phi1 As Double: phi1 = IIf(p.LongTerm, 1.4, 1#)
+            Dim phiCr As Double: phiCr = IIf(p.LongTerm, 1.4, 1#)
             Dim Abt As Double: Abt = PI * p.Dp ^ 2 / 8# - AsEff / 2#
             Dim Ls As Double: Ls = 0.5 * (Abt / AsEff) * Deff
             If Ls < 10# * Deff Then Ls = 10# * Deff
             If Ls > 40# * Deff Then Ls = 40# * Deff
             If Ls < 100# Then Ls = 100#
             If Ls > 400# Then Ls = 400#
-            o.Acrc = phi1 * 0.8 * (o.SigS / ES_MPA) * Ls
+            o.Acrc = phiCr * 0.8 * (o.SigS / ES_MPA) * Ls
         End If
     End If
     CalcSection = True
@@ -806,23 +834,23 @@ Private Function CalcLateral(ByRef p As TIn, ByRef o As TOut) As Boolean
         o.ErrMsg = "Свая короткая (alpha*l < 2,5): считать как жесткую по СП 24, прил. В"
         Exit Function
     End If
-    Dim Ac As Double, Bc As Double, Cc2 As Double
+    Dim Ac As Double, Bc As Double, Cq As Double
     If lb >= 4# Then
-        Ac = 2.441: Bc = 1.621: Cc2 = 1.751
+        Ac = 2.441: Bc = 1.621: Cq = 1.751
     Else
         Ac = 2.441 + 0.45 * (4# - lb)
         Bc = 1.621 + 0.35 * (4# - lb)
-        Cc2 = 1.751 + 0.4 * (4# - lb)
+        Cq = 1.751 + 0.4 * (4# - lb)
     End If
     Dim ug As Double, psig As Double, uf As Double
     If Not p.FixedHead Then
         ug = H0 / (ae ^ 3 * EI) * Ac + M0 / (ae ^ 2 * EI) * Bc
-        psig = H0 / (ae ^ 2 * EI) * Bc + M0 / (ae * EI) * Cc2
+        psig = H0 / (ae ^ 2 * EI) * Bc + M0 / (ae * EI) * Cq
         If p.FreeLen > 0# Then
             uf = psig * p.FreeLen + H0 * p.FreeLen ^ 3 / (3# * EI) + Abs(p.M) * p.FreeLen ^ 2 / (2# * EI)
         End If
     Else
-        ug = H0 / (ae ^ 3 * EI) * (Ac - Bc ^ 2 / Cc2)
+        ug = H0 / (ae ^ 3 * EI) * (Ac - Bc ^ 2 / Cq)
         psig = 0#
         If p.FreeLen > 0# Then uf = H0 * p.FreeLen ^ 3 / (12# * EI)
     End If
