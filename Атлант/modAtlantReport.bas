@@ -41,6 +41,11 @@ Private Sub InitSym()
     sM3 = ChrW(8315) & ChrW(179)
 End Sub
 
+' число в скобках, если отрицательное (для подстановки под знак степени)
+Private Function Pr(ByVal x As Double) As String
+    If x < 0# Then Pr = "(" & Format(x, "0.00") & ")" Else Pr = Format(x, "0.00")
+End Function
+
 Private Function Fmt_0(ByVal x As Double) As String
     Fmt_0 = Format(x, "0")
 End Function
@@ -315,10 +320,10 @@ Public Sub CreateAtlantReport()
 
     Dim wCh As Long, kCh As Double, kqCh As Double
     EvalRod chosen, corr, wCh, kCh, kqCh
-    Dim Nu As Double, Mu As Double, Qu As Double, Rd As Double, Ry As Double, A0 As Double, Aef As Double
+    Dim Nu As Double, Mu As Double, Qu As Double, RyD As Double, RyN As Double, A0 As Double, Aef As Double
     Dim Wm As Double, Dout As Double, Din As Double, AsK As Double, AsEf As Double, Deff As Double
     Nu = Prop(chosen, corr, "Nu"): Mu = Prop(chosen, corr, "Mu"): Qu = Prop(chosen, corr, "Qu")
-    Rd = Prop(chosen, corr, "Rd"): Ry = Prop(chosen, corr, "Ry"): A0 = Prop(chosen, corr, "A0")
+    RyD = Prop(chosen, corr, "Ry"): RyN = Prop(chosen, corr, "Ryn"): A0 = Prop(chosen, corr, "A0")
     Aef = Prop(chosen, corr, "A"): Wm = Prop(chosen, corr, "W"): Dout = Prop(chosen, corr, "Dout")
     Din = Prop(chosen, corr, "Din"): AsK = Prop(chosen, 0#, "As")
     AsEf = Prop(chosen, corr, "As"): Deff = Dout - 2# * corr
@@ -376,13 +381,13 @@ Public Sub CreateAtlantReport()
     AddP "Равнодействующие усилия в сечении:"
     AddFormula "M = " & sSqrt & "(My" & sSq & " + Mz" & sSq & "),   Q = " & sSqrt & "(Qy" & sSq & " + Qz" & sSq & ")", "1"
     AddP "Таблица 1 " & sDash & " Максимальные усилия по группам элементов", "cap"
-    tbl = "Группа элементов" & vbTab & "Сечений, шт." & vbTab & "|N|max, кН" & vbTab & "Mmax, кН" & sDot & "м" & vbTab & "Qmax, кН"
+    tbl = "Группа элементов" & vbTab & "Сечений, шт." & vbTab & "|N|, кН" & vbTab & "M, кН" & sDot & "м" & vbTab & "Q, кН"
     For gi = 1 To nG
         tbl = tbl & vbCr & gMin(gi) & sDash & gMax(gi) & vbTab & gC(gi) & vbTab & Fmt_2(gNm(gi)) & vbTab & Fmt_2(gMm(gi)) & vbTab & Fmt_2(gQm(gi))
     Next gi
     AddTable tbl, nG + 1, 5
-    AddP "Экстремальные значения по всему массиву: |N|max = " & Fmt_2(gNc(ixN)) & " кН (элемент " & gEl(ixN) & "); Mmax = " & Fmt_2(gM(ixM)) & _
-         " кН" & sDot & "м (элемент " & gEl(ixM) & "); Qmax = " & Fmt_2(gQ(ixQ)) & " кН (элемент " & gEl(ixQ) & ")."
+    AddP "Максимальные значения по всему массиву: |N| = " & Fmt_2(gNc(ixN)) & " кН (элемент " & gEl(ixN) & "); M = " & Fmt_2(gM(ixM)) & _
+         " кН" & sDot & "м (элемент " & gEl(ixM) & "); Q = " & Fmt_2(gQ(ixQ)) & " кН (элемент " & gEl(ixQ) & ")."
 
     AddP "2. Нормативная основа и допущения", "h1"
     AddP "Несущая способность по материалу определена по СТО 63317637-001-2019: характеристики штанг " & sDash & " таблица 5.1 (п. 5.1.6); " & _
@@ -390,18 +395,20 @@ Public Sub CreateAtlantReport()
     AddP sDash & " Работа сечения учитывается только по стальной штанге (трубе); вклад инъекционного раствора и бокового отпора грунта не учитывается, что идет в запас.", "bul"
     AddP sDash & " Штанга считается раскрепленной по длине грунтом и раствором, расчетная длина для проверки устойчивости не вводится. Если часть сваи работает на свободной длине или в слабых грунтах, устойчивость проверяется отдельно.", "bul"
     AddP sDash & " Совместное действие N и M проверяется линейным условием взаимодействия по упругому моменту сопротивления (запас по сравнению с пластическим расчетом).", "bul"
-    AddP sDash & " Расчетное сопротивление стали принято как Ry = As/A0, где As " & sDash & " несущая способность по материалу из табл. 5.1, A0 " & sDash & " номинальная площадь сечения штанги (без коррозии); срез " & sDash & " " & sTau & " " & sLe & " 0,58" & sDot & "Rd по аналогии с СП 16.13330 (принято проектировщиком).", "bul"
+    AddP sDash & " Обозначения по СП 16.13330: Ryn " & sDash & " нормативное, Ry " & sDash & " расчетное сопротивление стали. Нормативное сопротивление принято как Ryn = As/A0, где As " & sDash & _
+         " несущая способность по материалу из табл. 5.1, A0 " & sDash & " номинальная площадь сечения штанги (без коррозии); расчетное Ry = " & sGam & "с" & sDot & "Ryn/" & sGam & "m, значения " & sGam & "с и " & sGam & _
+         "m приняты по СТО. Расчетное сопротивление срезу принято 0,58" & sDot & "Ry по аналогии с СП 16.13330 (принято проектировщиком).", "bul"
     AddP sDash & " " & ccTxt, "bul"
 
     AddP "3. Расчетные зависимости", "h1"
     AddP "Предельная осевая сила и расчетное сопротивление стали:"
-    AddFormula "Nu = " & sGam & "с " & sDot & " As,эфф / " & sGam & "m,    Rd = " & sGam & "с " & sDot & " Ry / " & sGam & "m", "2"
-    AddP "где Ry = As " & sDot & " 10" & sCube & " / A0 " & sDash & " расчетное сопротивление по номинальным данным табл. 5.1 (As " & sDash & " несущая способность по материалу, A0 " & sDash & _
-         " номинальная площадь сечения); As,эфф = Ry " & sDot & " A / 10" & sCube & " " & sDash & " несущая способность штанги с учетом коррозии (без коррозии As,эфф = As); " & _
-         "A и W " & sDash & " площадь сечения и момент сопротивления штанги с учетом коррозии (без коррозии A = A0)."
+    AddFormula "Nu = " & sGam & "с " & sDot & " As,эфф / " & sGam & "m,    Ry = " & sGam & "с " & sDot & " Ryn / " & sGam & "m", "2"
+    AddP "где Ryn = As / A0 " & sDash & " нормативное сопротивление по номинальным данным табл. 5.1 (As " & sDash & " несущая способность по материалу, кН; A0 " & sDash & _
+         " номинальная площадь сечения, мм" & sSq & "; Ryn получается в кН/мм" & sSq & ", 1 кН/мм" & sSq & " = 1000 МПа); As,эфф = Ryn " & sDot & " A " & sDash & _
+         " несущая способность штанги с учетом коррозии (без коррозии As,эфф = As); A и W " & sDash & " площадь сечения и момент сопротивления штанги с учетом коррозии (без коррозии A = A0)."
     AddP "Предельный изгибающий момент и предельная поперечная сила (трубчатое сечение, " & sTau & "max = 2Q/A):"
-    AddFormula "Mu = Rd " & sDot & " W,    W = " & sPi & " (D" & sSup4 & " " & sMin & " d" & sSup4 & ") / (32 " & sDot & " D)", "3"
-    AddFormula "Qu = 0,58 " & sDot & " Rd " & sDot & " A / 2", "4"
+    AddFormula "Mu = Ry " & sDot & " W,    W = " & sPi & " (D" & sSup4 & " " & sMin & " d" & sSup4 & ") / (32 " & sDot & " D)", "3"
+    AddFormula "Qu = 0,58 " & sDot & " Ry " & sDot & " A / 2", "4"
     AddP "Условия прочности:"
     AddFormula "K = |N| / Nu + M / Mu " & sLe & " 1,       Kq = Q / Qu " & sLe & " 1", "5"
 
@@ -438,16 +445,17 @@ Public Sub CreateAtlantReport()
         AddP "Геометрия штанги " & chosen & " (номинал, без коррозии): D = " & Fmt_0(Dout) & " мм, d = " & Fmt_0(Din) & " мм, A0 = " & Fmt_1(A0) & " мм" & sSq & _
              ", As = " & Fmt_0(AsK) & " кН (табл. 5.1)."
         AddP "С учетом коррозии (" & Fmt_1(corr) & " мм на сторону): Dэфф = D " & sMin & " 2" & sDot & Fmt_1(corr) & " = " & Fmt_1(Deff) & " мм; A = " & Fmt_1(Aef) & _
-             " мм" & sSq & "; W = " & Fmt_0(Wm) & " мм" & sCube & "; As,эфф = Ry " & sDot & " A / 10" & sCube & " = " & Fmt_1(AsEf) & " кН."
+             " мм" & sSq & "; W = " & Fmt_0(Wm) & " мм" & sCube & "; As,эфф = Ryn " & sDot & " A = " & Format(RyN / 1000#, "0.0000") & " " & sDot & " " & Fmt_1(Aef) & " = " & Fmt_1(AsEf) & " кН."
     Else
         AddP "Геометрия штанги " & chosen & " (коррозия не учитывается): D = " & Fmt_0(Dout) & " мм, d = " & Fmt_0(Din) & " мм, A = A0 = " & Fmt_1(A0) & " мм" & sSq & _
              ", As = As,эфф = " & Fmt_0(AsK) & " кН, W = " & Fmt_0(Wm) & " мм" & sCube & "."
     End If
-    AddP "Ry = " & Fmt_0(AsK) & " " & sDot & " 10" & sCube & " / " & Fmt_1(A0) & " = " & Fmt_1(Ry) & " МПа; Rd = 0,95 " & sDot & " " & Fmt_1(Ry) & " / 1,5 = " & Fmt_1(Rd) & " МПа."
-    AddP "Nu = 0,95 " & sDot & " " & Fmt_1(AsEf) & " / 1,5 = " & Fmt_1(Nu) & " кН;   Mu = " & Fmt_1(Rd) & " " & sDot & " " & Fmt_0(Wm) & " " & sDot & " 10" & ChrW(8315) & ChrW(8310) & " = " & Fmt_3(Mu) & _
-         " кН" & sDot & "м;   Qu = 0,58 " & sDot & " " & Fmt_1(Rd) & " " & sDot & " " & Fmt_1(Aef) & " / 2 " & sDot & " 10" & sM3 & " = " & Fmt_1(Qu) & " кН."
-    AddP "M = " & sSqrt & "(" & Fmt_2(gMy(wCh)) & sSq & " + " & Fmt_2(gMz(wCh)) & sSq & ") = " & Fmt_2(gM(wCh)) & " кН" & sDot & "м;   Q = " & sSqrt & "(" & _
-         Fmt_2(gQy(wCh)) & sSq & " + " & Fmt_2(gQz(wCh)) & sSq & ") = " & Fmt_2(gQ(wCh)) & " кН."
+    AddP "Ryn = As / A0 = " & Fmt_0(AsK) & " / " & Fmt_1(A0) & " = " & Format(RyN / 1000#, "0.0000") & " кН/мм" & sSq & " = " & Fmt_1(RyN) & " МПа; Ry = 0,95 " & sDot & " " & Fmt_1(RyN) & " / 1,5 = " & Fmt_1(RyD) & " МПа."
+    AddP "Nu = 0,95 " & sDot & " " & Fmt_1(AsEf) & " / 1,5 = " & Fmt_1(Nu) & " кН."
+    AddP "Mu = Ry " & sDot & " W = " & Fmt_1(RyD) & " " & sDot & " " & Fmt_0(Wm) & " = " & Fmt_0(RyD * Wm) & " Н" & sDot & "мм = " & Fmt_3(Mu) & " кН" & sDot & "м."
+    AddP "Qu = 0,58 " & sDot & " Ry " & sDot & " A / 2 = 0,58 " & sDot & " " & Fmt_1(RyD) & " " & sDot & " " & Fmt_1(Aef) & " / 2 = " & Fmt_0(0.58 * RyD * Aef / 2#) & " Н = " & Fmt_1(Qu) & " кН."
+    AddP "M = " & sSqrt & "(" & Pr(gMy(wCh)) & sSq & " + " & Pr(gMz(wCh)) & sSq & ") = " & Fmt_2(gM(wCh)) & " кН" & sDot & "м;   Q = " & sSqrt & "(" & _
+         Pr(gQy(wCh)) & sSq & " + " & Pr(gQz(wCh)) & sSq & ") = " & Fmt_2(gQ(wCh)) & " кН."
     AddP "K = " & Fmt_2(gNc(wCh)) & " / " & Fmt_1(Nu) & " + " & Fmt_2(gM(wCh)) & " / " & Fmt_3(Mu) & " = " & Fmt_3(gNc(wCh) / Nu) & " + " & Fmt_3(gM(wCh) / Mu) & _
          " = " & Fmt_3(kCh) & " " & sLe & " 1 " & sDash & " условие выполнено;   Kq = " & Fmt_2(gQ(wCh)) & " / " & Fmt_1(Qu) & " = " & Fmt_3(kqCh) & " " & sLe & " 1 " & sDash & " условие выполнено."
     AddP "Максимальная осевая сила " & Fmt_2(gNc(ixN)) & " кН (элемент " & gEl(ixN) & ") составляет " & Fmt_3(gNc(ixN) / Nu) & " от Nu. Результаты по всем сечениям приведены в приложении А."

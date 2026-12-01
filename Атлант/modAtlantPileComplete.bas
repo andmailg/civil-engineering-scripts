@@ -331,7 +331,7 @@ ErrHandler:
 End Function
 
 ' 8. Характеристики штанги для режима «только сталь» (используются макросом формирования записки).
-'    prop: "Nu" (кН), "Mu" (кН*м), "Qu" (кН), "Rd" (МПа), "Ry" (МПа), "A" (мм2, с коррозией),
+'    prop: "Nu" (кН), "Mu" (кН*м), "Qu" (кН), "Ry" (МПа, расчетное), "Ryn" (МПа, нормативное), "A" (мм2, с коррозией),
 '          "A0" (мм2, номинал), "W" (мм3), "As" (кН), "Dout", "Din" (мм)
 Public Function AtlantSteelProp(ByVal RodType As String, ByVal Corr_mm As Double, ByVal prop As String) As Variant
     Dim rd As TRod
@@ -346,8 +346,8 @@ Public Function AtlantSteelProp(ByVal RodType As String, ByVal Corr_mm As Double
         Case "nu": AtlantSteelProp = 0.95 * (Ry * Aeff / 1000#) / 1.5
         Case "mu": AtlantSteelProp = RdSt * W / 1000000#
         Case "qu": AtlantSteelProp = 0.58 * RdSt * Aeff / 2# / 1000#
-        Case "rd": AtlantSteelProp = RdSt
-        Case "ry": AtlantSteelProp = Ry
+        Case "ry": AtlantSteelProp = RdSt
+        Case "ryn": AtlantSteelProp = Ry
         Case "a": AtlantSteelProp = Aeff
         Case "a0": AtlantSteelProp = rd.Area
         Case "w": AtlantSteelProp = W
@@ -649,7 +649,7 @@ Private Function CalcSection(ByRef p As TIn, ByRef o As TOut) As Boolean
     Dim Deff As Double: Deff = rd.Dout - 2# * p.Corr
     If Deff <= rd.Din Then o.ErrMsg = "Ошибка: сечение штанги съедено коррозией": Exit Function
 
-    Dim Ry As Double: Ry = rd.Ns * 1000# / rd.Area           ' МПа (нормативное сопротивление)
+    Dim Ry As Double: Ry = rd.Ns * 1000# / rd.Area           ' МПа (Ryn, нормативное сопротивление)
     Dim Rs As Double: Rs = 0.95 * Ry                         ' коэффициент 0,95 по СТО п. 6.4.1 (отдельного gamma_s нет)
     Dim AsEff As Double: AsEff = PI * (Deff ^ 2 - rd.Din ^ 2) / 4#
     Dim Isteel As Double: Isteel = PI * (Deff ^ 4 - rd.Din ^ 4) / 64#
@@ -666,7 +666,7 @@ Private Function CalcSection(ByRef p As TIn, ByRef o As TOut) As Boolean
         Wst = PI * (Deff ^ 4 - rd.Din ^ 4) / (32# * Deff)        ' упругий момент сопротивления, мм3
         o.Nu = 0.95 * (Ry * AsEff / 1000#) / 1.5                 ' кН
         o.Mult = RdSt * Wst / 1000000#                           ' кН*м
-        o.QbMin = 0.58 * RdSt * AsEff / 2# / 1000#               ' Qu, кН (tau = 2Q/A <= 0,58*Rd)
+        o.QbMin = 0.58 * RdSt * AsEff / 2# / 1000#               ' Qu, кН (tau = 2Q/A <= 0,58*Ry)
         o.L0 = 0#: o.Ncr = 999999#: o.Eta = 1#: o.Unstable = False
         o.Mdes = Abs(p.M)
         o.KN = Abs(p.N) / o.Nu
@@ -883,11 +883,11 @@ Private Function BuildLines(ByRef p As TIn, ByRef o As TOut, ByVal acrcUlt As Do
     If p.SteelOnly Then
         L(1) = "=== ОТЧЕТ ПО СВАЕ АТЛАНТ: РЕЖИМ «ТОЛЬКО СТАЛЬ» (штанга " & p.RodName & ", раствор и грунт не учитываются) ==="
         L(2) = "1. Расчетные характеристики (СТО п. 6.4.1, 6.4.3: gamma_c = 0,95; gamma_m = 1,5):"
-        L(3) = "   Rd = " & Format(o.RsShear / 0.58, "0.0") & " МПа; Nu = " & Format(o.Nu, "0.0") & " кН; Mu = " & Format(o.Mult, "0.000") & " кН*м; Qu = " & Format(o.QbMin, "0.0") & " кН"
+        L(3) = "   Ryn = " & Format(o.RsShear / 0.58 * 1.5 / 0.95, "0.0") & " МПа; Ry = " & Format(o.RsShear / 0.58, "0.0") & " МПа; Nu = " & Format(o.Nu, "0.0") & " кН; Mu = " & Format(o.Mult, "0.000") & " кН*м; Qu = " & Format(o.QbMin, "0.0") & " кН"
         L(4) = "2. Прочность при совместном действии N и M: K = |N|/Nu + M/Mu <= 1:"
         L(5) = "   |N|/Nu = " & Format(o.KN, "0.000") & "; M/Mu = " & Format(o.KM, "0.000") & "; K = " & Format(o.Kstr, "0.000") & " -> " & PassTxt(o.Kstr <= 1#)
-        L(6) = "3. Поперечная сила Q (tau = 2Q/A <= 0,58*Rd):"
-        L(7) = "   tau = " & Format(o.Tau, "0.0") & " МПа (0,58*Rd = " & Format(o.RsShear, "0.0") & " МПа); K_Q = " & Format(o.KQ, "0.000") & " -> " & PassTxt(o.KQ <= 1#)
+        L(6) = "3. Поперечная сила Q (tau = 2Q/A <= 0,58*Ry):"
+        L(7) = "   tau = " & Format(o.Tau, "0.0") & " МПа (0,58*Ry = " & Format(o.RsShear, "0.0") & " МПа); K_Q = " & Format(o.KQ, "0.000") & " -> " & PassTxt(o.KQ <= 1#)
         L(8) = "4. Продольный изгиб и трещиностойкость в режиме «только сталь» не проверяются."
         L(9) = "": L(10) = ""
     Else
