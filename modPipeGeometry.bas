@@ -47,6 +47,21 @@ Private Function ParseSection(ByVal txt As String, ByRef isRect As Boolean, _
     ParseSection = False
 End Function
 
+' Возвращает диаметр круглой трубы
+Public Function GetPipeDiameter(ByVal txt As String) As Double
+    Dim isRect As Boolean
+    Dim p1 As Double, p2 As Double, p3 As Double
+    
+    If ParseSection(txt, isRect, p1, p2, p3) Then
+        If Not isRect Then
+            GetPipeDiameter = p1
+            Exit Function
+        End If
+    End If
+    
+    GetPipeDiameter = 0
+End Function
+
 ' Определение наружного радиуса скругления R по ГОСТ 30245-2012
 Private Function GetOuterRadius(ByVal t As Double) As Double
     If t <= 6 Then
