@@ -776,7 +776,7 @@ def main():
             print(f"[{sec['name']}] ни один элемент не рассчитан -> {out}")
         else:
             num_k = pd.to_numeric(res_df["Макс. коэф. исп."], errors="coerce").fillna(float("inf"))
-            worst = res_df.loc[num_k.idxmax()].to_dict()
+            worst = res_df.iloc[num_k.to_numpy().argmax()].to_dict()
             n_fail = res_df.loc[res_df["Статус СП 16"] != "OK", "Элемент №"].nunique()
             print(f"[{sec['name']}] макс. коэф. {worst['Макс. коэф. исп.']} "
                   f"(элемент {worst['Элемент №']}, {worst['Сочетание']}); "
