@@ -3,7 +3,7 @@ import glob
 import math
 import os
 import re
-from typing import Optional
+from typing import Any, Optional, cast
 import numpy as np
 import pandas as pd
 from openpyxl.styles import PatternFill, Font
@@ -535,29 +535,28 @@ def load_section_table(path: str) -> tuple:
     c_form = _find_col(df, ["форма", "shape"], path, required=False)
     c_name = _find_col(df, ["название", "имя", "name"], path, required=False)
 
-    for key in ("id", "A", "Avy", "Avz", "Iy", "Iz", "Cyp", "Cym", "Czp", "Czm"):
-        assert c[key] is not None
-    k1 = length_factor_m(c["A"], SECTION_LEN_TO_MM / 1000.0) * 1000.0   # длина файла -> мм
+    c_str = {k: cast(str, v) for k, v in c.items()}
+    k1 = length_factor_m(c_str["A"], SECTION_LEN_TO_MM / 1000.0) * 1000.0   # длина файла -> мм
     scale = {"A": k1 ** 2, "Avy": k1 ** 2, "Avz": k1 ** 2, "Iy": k1 ** 4, "Iz": k1 ** 4,
              "Cyp": k1, "Cym": k1, "Czp": k1, "Czm": k1}
     by_id, errors = {}, {}
     for _, r in df.iterrows():
         try:
-            sid = int(_to_float(r[c["id"]]))
+            sid = int(_to_float(r[c_str["id"]]))
         except (ValueError, TypeError):
             continue
         form = str(r[c_form]).strip() if c_form else ""
         title = str(r[c_name]).strip() if c_name else ""
         label = f"{form} {title}".strip() or f"ID {sid}"
         try:
-            sec = {"name": label}
+            sec: dict[str, Any] = {"name": label}
             for key, sc in scale.items():
                 try:
-                    sec[key] = _to_float(r[c[key]]) * sc
+                    sec[key] = _to_float(r[c_str[key]]) * sc
                 except (ValueError, TypeError):
-                    raise ValueError(f"нечисловое значение в столбце «{c[key]}»")
+                    raise ValueError(f"нечисловое значение в столбце «{c_str[key]}»")
                 if not (sec[key] > 0):
-                    raise ValueError(f"значение в столбце «{c[key]}» должно быть > 0")
+                    raise ValueError(f"значение в столбце «{c_str[key]}» должно быть > 0")
             sec["Wy"] = sec["Iy"] / max(sec["Czp"], sec["Czm"])
             sec["Wz"] = sec["Iz"] / max(sec["Cyp"], sec["Cym"])
             sec["ry"] = math.sqrt(sec["Iy"] / sec["A"])
@@ -585,6 +584,7 @@ def load_nodes(path: str) -> dict:
     if None in (c_id, c_x, c_y, c_z):
         df = pd.read_csv(io.StringIO(text), sep=None, engine="python", dtype=str, header=None)
         c_id, c_x, c_y, c_z = df.columns[:4]
+    assert c_id is not None and c_x is not None and c_y is not None and c_z is not None
     nodes = {}
     for _, r in df.iterrows():
         try:
@@ -635,8 +635,8 @@ def safe_name(text: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", str(text)).strip("_")
 
 
-def write_report(path: str, sec: dict, res_df: pd.DataFrame, skipped_df: pd.DataFrame,
-                 section_error: str = None) -> None:
+def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: pd.DataFrame,
+                 section_error: Optional[str] = None) -> None:
     """Записывает отчёт по одному сечению."""
     param_rows = [("Сечение", sec["name"] if sec else "")]
     if sec:
@@ -776,7 +776,7 @@ def main():
             print(f"[{sec['name']}] ни один элемент не рассчитан -> {out}")
         else:
             num_k = pd.to_numeric(res_df["Макс. коэф. исп."], errors="coerce").fillna(float("inf"))
-            worst = res_df.loc[num_k.idxmax()]
+            worst = res_df.loc[num_k.idxmax()].to_dict()
             n_fail = res_df.loc[res_df["Статус СП 16"] != "OK", "Элемент №"].nunique()
             print(f"[{sec['name']}] макс. коэф. {worst['Макс. коэф. исп.']} "
                   f"(элемент {worst['Элемент №']}, {worst['Сочетание']}); "
