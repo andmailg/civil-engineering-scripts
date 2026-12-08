@@ -7,6 +7,7 @@ from typing import Any, Optional, cast
 import numpy as np
 import pandas as pd
 from openpyxl.styles import PatternFill, Font
+from collections import defaultdict
 
 # ==============================================================================
 # 1. НАСТРОЙКИ (ОБЩИЕ ДЛЯ ВСЕХ ЭЛЕМЕНТОВ)
@@ -31,7 +32,8 @@ RY = 240.0       # Расчётное сопротивление стали Ry, 
 RS = 0.58 * RY   # Расчётное сопротивление сдвигу Rs, МПа
 E = 206000.0     # Модуль упругости стали E, МПа
 GAMMA_C = 0.85   # Коэффициент условий работы (0.85 - сжатые элементы ферм/опор, 0.95 - растянутые)
-MU = 1.0         # Коэффициент расчётной длины mu (одинаковый для всех элементов и обеих осей)
+MU_Y = 1.0        # Коэффициент расчётной длины mu_y (изгиб относительно оси Y, в плоскости X-Z)
+MU_Z = 1.0        # Коэффициент расчётной длины mu_z (изгиб относительно оси Z, в плоскости X-Y)
 ROLE = "column"   # Роль элементов (для предельной гибкости): "column" - стойка, "chord" - пояс, "brace" - раскос/связь
 CURVE = "a"      # Кривая устойчивости по СП 16: "a" | "b" | "c"
 
@@ -71,6 +73,28 @@ CURVE_COEFF = {"a": (0.03, 0.06), "b": (0.04, 0.09), "c": (0.04, 0.14)}
 # ==============================================================================
 # 2. ФУНКЦИИ НОРМАТИВНОГО РАСЧЁТА ПО СП 16.13330.2017
 # ==============================================================================
+
+def _collect_chain_lengths(seg_lengths: dict, adj: dict) -> dict:
+    """Суммирует длины сегментов по компонентам связности графа adj."""
+    visited = set()
+    res = {}
+    for elem in seg_lengths:
+        if elem in visited:
+            continue
+        comp = []
+        stack = [elem]
+        visited.add(elem)
+        while stack:
+            curr = stack.pop()
+            comp.append(curr)
+            for nxt in adj[curr]:
+                if nxt not in visited:
+                    visited.add(nxt)
+                    stack.append(nxt)
+        total_L = sum(seg_lengths[e] for e in comp)
+        for e in comp:
+            res[e] = total_L
+    return res
 
 def calc_phi(lambda_bar: float, curve: str) -> float:
     """Коэффициент устойчивости при центральном сжатии phi (п. 7.1.3 СП 16.13330.2017)
@@ -265,8 +289,10 @@ def interp_phi_e(lambda_bar: float, m_ef: float) -> float:
     return float(val)
 
 
-def check_element_sp16(N_kN: float, My_kNm: float, Mz_kNm: float, Vy_kN: float, Vz_kN: float,
-                       sec: dict, L_m: float) -> dict:
+def check_element_sp16(
+        N_kN: float, My_kNm: float, Mz_kNm: float, Vy_kN: float, Vz_kN: float,
+        sec: dict, Ly_m: float, Lz_m: float
+        ) -> dict:
     """Проверка стержня произвольного сечения по СП 16.13330.2017.
     Характеристики сечения (sec) берутся из файла, в мм / мм2 / мм3 / мм4.
     Знак N: отрицательный = сжатие, положительный = растяжение (стандарт midas)."""
@@ -281,8 +307,9 @@ def check_element_sp16(N_kN: float, My_kNm: float, Mz_kNm: float, Vy_kN: float, 
     R = RY * GAMMA_C
 
     # Расчётная длина и гибкости по обеим осям
-    Lef = L_m * 1000.0 * MU
-    lam_y, lam_z = Lef / sec["ry"], Lef / sec["rz"]
+    Lef_y = Ly_m * 1000.0 * MU_Y
+    Lef_z = Lz_m * 1000.0 * MU_Z
+    lam_y, lam_z = Lef_y / sec["ry"], Lef_z / sec["rz"]
     lam = max(lam_y, lam_z)
     lam_bar = lam * math.sqrt(RY / E)
     phi = calc_phi(lam_bar, curve)
@@ -597,11 +624,18 @@ def load_nodes(path: str) -> dict:
     return nodes
 
 
-def element_lengths(df: pd.DataFrame, nodes: dict) -> tuple:
-    """Длина каждого элемента по узлам I и J (одинаковый номер элемента).
-    Возвращает (lengths {elem: L_м}, problems {elem: сообщение})."""
-    lengths, problems = {}, {}
+def element_lengths(
+    df: pd.DataFrame,
+    nodes: dict,
+    force_jump_tol_kN: float = 0.5,
+    moment_jump_tol_kNm: float = 0.5,
+) -> tuple:
+    """Определяет геометрические длины конструктивных элементов раздельно для двух
+    главных плоскостей инерции: (Ly_м, Lz_м).
+    Возвращает (lengths {elem: (Ly_м, Lz_м)}, problems {elem: сообщение})."""
+    seg_lengths, seg_ends, problems = {}, {}, {}
     pat = re.compile(r"^\s*([IJ])\s*\[\s*(\d+)\s*\]", re.IGNORECASE)
+
     for elem, g in df.groupby("Elem"):
         ends = {"I": set(), "J": set()}
         for v in g["Node"].astype(str):
@@ -612,7 +646,7 @@ def element_lengths(df: pd.DataFrame, nodes: dict) -> tuple:
             problems[elem] = "в выгрузке нет строки узла I или J для элемента"
             continue
         if len(ends["I"]) > 1 or len(ends["J"]) > 1:
-            problems[elem] = (f"неоднозначные узлы: I={sorted(ends['I'])}, J={sorted(ends['J'])}")
+            problems[elem] = f"неоднозначные узлы: I={sorted(ends['I'])}, J={sorted(ends['J'])}"
             continue
         ni, nj = next(iter(ends["I"])), next(iter(ends["J"]))
         if not nodes:
@@ -626,7 +660,76 @@ def element_lengths(df: pd.DataFrame, nodes: dict) -> tuple:
         if L <= 1e-9:
             problems[elem] = f"нулевая длина (узлы I={ni}, J={nj} совпадают)"
             continue
-        lengths[elem] = L
+        seg_lengths[elem] = L
+        seg_ends[elem] = (ni, nj)
+
+    # Усилия в узлах: (elem, node_num, load) -> (N, Vy, Vz, My, Mz)
+    end_forces = {}
+    for _, r in df.iterrows():
+        elem = r["Elem"]
+        if elem not in seg_lengths:
+            continue
+        m = pat.match(str(r["Node"]))
+        if m:
+            n_num = int(m.group(2))
+            end_forces[(elem, n_num, r["Load"])] = (
+                float(r["N"]), float(r["Vy"]), float(r["Vz"]),
+                float(r["My"]), float(r["Mz"]),
+            )
+
+    loads = df["Load"].unique()
+    unit_vec = {}
+    node_to_elems = defaultdict(list)
+    for elem, (ni, nj) in seg_ends.items():
+        p1, p2 = nodes[ni], nodes[nj]
+        L = seg_lengths[elem]
+        unit_vec[elem] = tuple((p2[k] - p1[k]) / L for k in range(3))
+        node_to_elems[ni].append(elem)
+        node_to_elems[nj].append(elem)
+
+    # Два графа смежности:
+    # adj_y — отсутствие раскреплений в плоскости X-Z (изгиб относительно оси Y: N, Vz, My)
+    # adj_z — отсутствие раскреплений в плоскости X-Y (изгиб относительно оси Z: N, Vy, Mz)
+    adj_y = defaultdict(set)
+    adj_z = defaultdict(set)
+
+    for node, elems in node_to_elems.items():
+        if len(elems) != 2:
+            continue
+        e1, e2 = elems
+        dot = abs(sum(unit_vec[e1][k] * unit_vec[e2][k] for k in range(3)))
+        if dot < 0.9999:
+            continue
+
+        brace_y = False
+        brace_z = False
+        for ld in loads:
+            f1 = end_forces.get((e1, node, ld))
+            f2 = end_forces.get((e2, node, ld))
+            if not (f1 and f2):
+                continue
+            dN = abs(f1[0] - f2[0])
+            dVy, dVz = abs(f1[1] - f2[1]), abs(f1[2] - f2[2])
+            dMy, dMz = abs(f1[3] - f2[3]), abs(f1[4] - f2[4])
+
+            if dN > force_jump_tol_kN or dVz > force_jump_tol_kN or dMy > moment_jump_tol_kNm:
+                brace_y = True
+            if dN > force_jump_tol_kN or dVy > force_jump_tol_kN or dMz > moment_jump_tol_kNm:
+                brace_z = True
+            if brace_y and brace_z:
+                break
+
+        if not brace_y:
+            adj_y[e1].add(e2)
+            adj_y[e2].add(e1)
+        if not brace_z:
+            adj_z[e1].add(e2)
+            adj_z[e2].add(e1)
+
+    Ly_map = _collect_chain_lengths(seg_lengths, adj_y)
+    Lz_map = _collect_chain_lengths(seg_lengths, adj_z)
+
+    lengths = {elem: (Ly_map[elem], Lz_map[elem]) for elem in seg_lengths}
     return lengths, problems
 
 
@@ -646,7 +749,8 @@ def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: 
             ("Тип сечения (табл. Д.2)", SECTION_TYPE_D2),
             ("Af/Aw (табл. Д.2)", AF_AW if AF_AW is not None else "не требуется (типы 1-4)"),
             ("a1/h (табл. Д.2)", A1_H if SECTION_TYPE_D2 in (6, 7) else "не используется"),
-            ("Ry, МПа", RY), ("E, МПа", E), ("gamma_c", GAMMA_C), ("mu", MU),
+            ("Ry, МПа", RY), ("E, МПа", E), ("gamma_c", GAMMA_C),
+            ("mu_y", MU_Y), ("mu_z", MU_Z),
             ("A, мм2", round(sec["A"], 2)), ("Iy, мм4", round(sec["Iy"], 1)), ("Iz, мм4", round(sec["Iz"], 1)),
             ("Wy, мм3", round(sec["Wy"], 1)), ("Wz, мм3", round(sec["Wz"], 1)),
             ("ry, мм", round(sec["ry"], 3)), ("rz, мм", round(sec["rz"], 3)),
@@ -752,16 +856,18 @@ def main():
             elem = row["Elem"]
             if elem in length_problems:
                 continue
+            Ly_m, Lz_m = lengths[elem]
             res = check_element_sp16(
                 N_kN=float(row["N"]), My_kNm=float(row["My"]), Mz_kNm=float(row["Mz"]),
                 Vy_kN=float(row["Vy"]), Vz_kN=float(row["Vz"]),
-                sec=sec, L_m=lengths[elem],
+                sec=sec, Ly_m=Ly_m, Lz_m=Lz_m,
             )
             results.append({
                 "Элемент №": elem,
                 "Узел": row["Node"],
                 "Сечение": sec["name"],
-                "L, м": round(lengths[elem], 3),
+                "Ly, м": round(Ly_m, 3),
+                "Lz, м": round(Lz_m, 3),
                 "Сочетание": row["Load"],
                 "N, кН": round(float(row["N"]), 2),
                 "My, кН*м": round(float(row["My"]), 2),
