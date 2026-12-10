@@ -24,6 +24,8 @@ Private Const ES_MPA As Double = 200000#       ' модуль упругости стали
 Private Const PHI_L_LONG As Double = 1.5       ' phi_l при длительных нагрузках (принято автором; для полностью длительных норма дает до 2,0)
 Private Const EI_REDUCTION As Double = 0.55    ' понижение жесткости EI для горизонтального расчета (принято автором, уточнить по СП 24)
 Private Const N_SLICES As Long = 120           ' число полос при интегрировании сечения
+Public Const FORCES_SHEET As String = "Усилия_CSV"     ' лист с усилиями по сечениям (из CSV)
+Public Const FORCES_RANGE As String = "$A$2:$F$5000"
 
 Private Type TRod
     Dout As Double      ' внешний диаметр, мм
@@ -107,14 +109,21 @@ Public Function CheckAtlantStrength(ByVal D_pile_mm As Double, _
                                     Optional ByVal Corr_mm As Double = 0#, _
                                     Optional ByVal Gamma_cb As Double = 0.85, _
                                     Optional ByVal IsLongTerm As Variant = True, _
-                                    Optional ByVal SteelOnly As Variant = False) As Variant
+                                    Optional ByVal SteelOnly As Variant = False, _
+                                    Optional ByVal Forces As Range = Nothing) As Variant
     On Error GoTo ErrHandler
     Dim p As TIn, o As TOut
     InitIn p
     p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
-    p.N = N_kN: p.M = M_kNm: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
+    p.N = -N_kN: p.M = M_kNm: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
     p.Corr = Corr_mm: p.GammaCb = Gamma_cb: p.LongTerm = ToBool(IsLongTerm, True)
+    If UseForces(Forces) Then
+        Dim kmx As Double, kqx As Double, acx As Double, nmx As Double, mmx As Double, qmx As Double, fmsg As String
+        If Not ForcesMax(p, Forces, kmx, kqx, acx, nmx, mmx, qmx, fmsg) Then CheckAtlantStrength = fmsg: Exit Function
+        CheckAtlantStrength = Round(kmx, 3)
+        Exit Function
+    End If
     If Not CalcSection(p, o) Then CheckAtlantStrength = o.ErrMsg: Exit Function
     CheckAtlantStrength = Round(o.Kstr, 3)
     Exit Function
@@ -130,13 +139,20 @@ Public Function CheckAtlantShearQ(ByVal D_pile_mm As Double, _
                                   ByVal Q_kN As Double, _
                                   Optional ByVal Corr_mm As Double = 0#, _
                                   Optional ByVal Gamma_cb As Double = 0.85, _
-                                    Optional ByVal SteelOnly As Variant = False) As Variant
+                                    Optional ByVal SteelOnly As Variant = False, _
+                                    Optional ByVal Forces As Range = Nothing) As Variant
     On Error GoTo ErrHandler
     Dim p As TIn, o As TOut
     InitIn p
     p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
-    p.N = N_kN: p.Q = Q_kN: p.Corr = Corr_mm: p.GammaCb = Gamma_cb
+    p.N = -N_kN: p.Q = Q_kN: p.Corr = Corr_mm: p.GammaCb = Gamma_cb
+    If UseForces(Forces) Then
+        Dim kmx As Double, kqx As Double, acx As Double, nmx As Double, mmx As Double, qmx As Double, fmsg As String
+        If Not ForcesMax(p, Forces, kmx, kqx, acx, nmx, mmx, qmx, fmsg) Then CheckAtlantShearQ = fmsg: Exit Function
+        CheckAtlantShearQ = Round(kqx, 3)
+        Exit Function
+    End If
     If Not CalcSection(p, o) Then CheckAtlantShearQ = o.ErrMsg: Exit Function
     CheckAtlantShearQ = Round(o.KQ, 3)
     Exit Function
@@ -155,14 +171,21 @@ Public Function CalcAtlantCrackWidth(ByVal D_pile_mm As Double, _
                                      Optional ByVal Corr_mm As Double = 0#, _
                                      Optional ByVal IsLongTerm As Variant = True, _
                                      Optional ByVal LoadFactor As Double = 1#, _
-                                    Optional ByVal SteelOnly As Variant = False) As Variant
+                                    Optional ByVal SteelOnly As Variant = False, _
+                                    Optional ByVal Forces As Range = Nothing) As Variant
     On Error GoTo ErrHandler
     Dim p As TIn, o As TOut
     InitIn p
     p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
-    p.N = N_kN: p.M = M_kNm: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
+    p.N = -N_kN: p.M = M_kNm: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
     p.Corr = Corr_mm: p.LongTerm = ToBool(IsLongTerm, True): p.LoadFactor = LoadFactor
+    If UseForces(Forces) Then
+        Dim kmx As Double, kqx As Double, acx As Double, nmx As Double, mmx As Double, qmx As Double, fmsg As String
+        If Not ForcesMax(p, Forces, kmx, kqx, acx, nmx, mmx, qmx, fmsg) Then CalcAtlantCrackWidth = fmsg: Exit Function
+        CalcAtlantCrackWidth = Round(acx, 3)
+        Exit Function
+    End If
     If Not CalcSection(p, o) Then CalcAtlantCrackWidth = o.ErrMsg: Exit Function
     CalcAtlantCrackWidth = Round(o.Acrc, 3)
     Exit Function
@@ -245,23 +268,40 @@ Public Function SelectAtlantRod(ByVal D_pile_mm As Double, _
                                 Optional ByVal IsFixedHead As Variant = False, _
                                 Optional ByVal u_ult_mm As Double = 0#, _
                                 Optional ByVal LoadFactor As Double = 1#, _
-                                    Optional ByVal SteelOnly As Variant = False) As Variant
+                                    Optional ByVal SteelOnly As Variant = False, _
+                                    Optional ByVal Forces As Range = Nothing) As Variant
     On Error GoTo ErrHandler
     Dim rods As Variant
     rods = Array("30х8", "42х8", "42х10", "57х6", "57х8", "57х10", _
                  "73х9", "73х11", "73х13", "103х13", "103х26")
     Dim idx As Long, p As TIn, o As TOut, doLat As Boolean, ok As Boolean
+    Dim useF As Boolean, kx As Double, kqx As Double, ax As Double, nmx As Double, mmx As Double, qmx As Double, fmsg As String
     doLat = (Trim(TopSoilType) <> "" Or K_soil_kNm4 > 0#)
+    useF = UseForces(Forces)
     For idx = LBound(rods) To UBound(rods)
         InitIn p
         p.SteelOnly = ToBool(SteelOnly, False)
         p.Dp = D_pile_mm: p.RodName = CStr(rods(idx)): p.ConcName = ConcreteClass
-        p.N = N_kN: p.M = M_kNm: p.Q = Q_kN: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
+        p.N = -N_kN: p.M = M_kNm: p.Q = Q_kN: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
         p.Corr = Corr_mm: p.GammaCb = Gamma_cb: p.LongTerm = ToBool(IsLongTerm, True)
         p.Permanent = ToBool(IsPermanent, True): p.Depth = PileDepth_m
         p.TopSoil = TopSoilType: p.Ksoil = K_soil_kNm4
         p.FixedHead = ToBool(IsFixedHead, False): p.LoadFactor = LoadFactor
-        If CalcAll(p, SoilTypesRange, LayerLengthsRange, doLat, o) Then
+        If useF Then
+            ' все сечения из таблицы усилий (лист «Усилия_CSV»): условия проверяются в каждом сечении
+            ok = ForcesMax(p, Forces, kx, kqx, ax, nmx, mmx, qmx, fmsg)
+            If ok Then ok = (kx <= 1#) And (kqx <= 1#) And (ax <= acrc_ult_mm)
+            If ok Then
+                p.N = nmx: p.M = mmx: p.Q = qmx
+                ok = CalcBearing(p, SoilTypesRange, LayerLengthsRange, o)
+                If ok Then ok = (Abs(nmx) <= o.Ap)
+                If ok And doLat And u_ult_mm > 0# Then
+                    ok = CalcLateral(p, o)
+                    If ok Then ok = (o.U0 <= u_ult_mm)
+                End If
+            End If
+            If ok Then SelectAtlantRod = p.RodName: Exit Function
+        ElseIf CalcAll(p, SoilTypesRange, LayerLengthsRange, doLat, o) Then
             ok = (o.Kstr <= 1#) And (o.KQ <= 1#) And (o.Acrc <= acrc_ult_mm) And (Abs(N_kN) <= o.Ap)
             If ok And doLat And u_ult_mm > 0# Then ok = (o.U0 <= u_ult_mm)
             If ok Then SelectAtlantRod = p.RodName: Exit Function
@@ -302,7 +342,7 @@ Public Function ReportAtlantPile(ByVal D_pile_mm As Double, _
     InitIn p
     p.SteelOnly = ToBool(SteelOnly, False)
     p.Dp = D_pile_mm: p.RodName = RodType: p.ConcName = ConcreteClass
-    p.N = N_kN: p.M = M_kNm: p.Q = Q_kN: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
+    p.N = -N_kN: p.M = M_kNm: p.Q = Q_kN: p.Esoil = E_soil_MPa: p.FreeLen = FreeLen_m
     p.Corr = Corr_mm: p.GammaCb = Gamma_cb: p.LongTerm = ToBool(IsLongTerm, True)
     p.Permanent = ToBool(IsPermanent, True): p.Depth = PileDepth_m
     p.TopSoil = TopSoilType: p.Ksoil = K_soil_kNm4
@@ -356,6 +396,67 @@ Public Function AtlantSteelProp(ByVal RodType As String, ByVal Corr_mm As Double
         Case "din": AtlantSteelProp = rd.Din
         Case Else: AtlantSteelProp = "Ошибка: свойство"
     End Select
+End Function
+
+' ------------------------------------------------------------------------------
+' ТАБЛИЦА УСИЛИЙ ПО СЕЧЕНИЯМ (лист «Усилия_CSV»: Элемент, N, My, Mz, Qy, Qz – как в CSV, сжатие N < 0)
+' ------------------------------------------------------------------------------
+
+
+Public Function EnsureForcesSheet(ByVal wb As Workbook) As Worksheet
+    Dim ws As Worksheet
+    On Error Resume Next
+    Set ws = wb.Worksheets(FORCES_SHEET)
+    On Error GoTo 0
+    If ws Is Nothing Then
+        Set ws = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+        ws.Name = FORCES_SHEET
+        ws.Range("A1:F1").Value = Array("Элемент", "N, кН", "My, кН*м", "Mz, кН*м", "Qy, кН", "Qz, кН")
+        ws.Range("A1:F1").Font.Bold = True
+        ws.Range("A1:F1").Interior.Color = RGB(217, 225, 242)
+        ws.Range("H1").Value = "Усилия по сечениям из CSV (сжатие N отрицательно, как в файле). Заполняется макросом CreateAtlantReport или вручную."
+        ws.Columns("A:F").ColumnWidth = 12
+    End If
+    Set EnsureForcesSheet = ws
+End Function
+
+Private Function FVal(ByVal F As Range, ByVal r As Long, ByVal c As Long) As Double
+    FVal = Val(Replace(CStr(F.Cells(r, c).Value), ",", "."))
+End Function
+
+Private Function RowHasForces(ByVal F As Range, ByVal r As Long) As Boolean
+    RowHasForces = (Trim(CStr(F.Cells(r, 1).Value)) <> "") And (Trim(CStr(F.Cells(r, 2).Value)) <> "")
+End Function
+
+Private Function UseForces(ByVal F As Range) As Boolean
+    Dim r As Long
+    If F Is Nothing Then Exit Function
+    For r = 1 To F.Rows.Count
+        If RowHasForces(F, r) Then UseForces = True: Exit Function
+    Next r
+End Function
+
+' Расчет сечения для всех строк таблицы усилий: максимальные K, K_Q, a_crc и экстремальные N (со знаком «сжатие +»), M, Q
+Private Function ForcesMax(ByRef p As TIn, ByVal F As Range, ByRef kmax As Double, ByRef kqmax As Double, _
+                           ByRef acmax As Double, ByRef nmax As Double, ByRef mmax As Double, _
+                           ByRef qmax As Double, ByRef msg As String) As Boolean
+    Dim r As Long, o As TOut, My As Double, Mz As Double, Qy As Double, Qz As Double
+    kmax = 0#: kqmax = 0#: acmax = 0#: nmax = 0#: mmax = 0#: qmax = 0#
+    For r = 1 To F.Rows.Count
+        If RowHasForces(F, r) Then
+            p.N = -FVal(F, r, 2)                       ' в файле сжатие отрицательно
+            My = FVal(F, r, 3): Mz = FVal(F, r, 4): Qy = FVal(F, r, 5): Qz = FVal(F, r, 6)
+            p.M = Sqr(My * My + Mz * Mz): p.Q = Sqr(Qy * Qy + Qz * Qz)
+            If Abs(p.N) > Abs(nmax) Then nmax = p.N
+            If p.M > mmax Then mmax = p.M
+            If p.Q > qmax Then qmax = p.Q
+            If Not CalcSection(p, o) Then msg = o.ErrMsg: Exit Function
+            If o.Kstr > kmax Then kmax = o.Kstr
+            If o.KQ > kqmax Then kqmax = o.KQ
+            If o.Acrc > acmax Then acmax = o.Acrc
+        End If
+    Next r
+    ForcesMax = True
 End Function
 
 ' ------------------------------------------------------------------------------
@@ -757,12 +858,20 @@ Private Function CalcSection(ByRef p As TIn, ByRef o As TOut) As Boolean
     Dim Wred As Double: Wred = Ired / (p.Dp / 2#)
     Dim Wpl As Double: Wpl = 1.3 * Wred
     Dim McrcNmm As Double: McrcNmm = cc.RbtSer * Wpl + Nser * 1000# * (Wred / Ared)
+    If McrcNmm < 0# Then McrcNmm = 0#                  ' при растяжении трещиностойкость сечения исчерпана
     o.Mcrc = McrcNmm / 1000000#
     Dim MserNmm As Double: MserNmm = Mser * 1000000#
     If MserNmm <= McrcNmm Then
         o.Xc = p.Dp: o.SigS = 0#: o.Acrc = 0#
     Else
-        CrackedState p.Dp, Deff, rd.Din, cc.Eb, Nser * 1000#, MserNmm, o.Xc, o.SigS
+        If Nser < 0# Then
+            ' растяжение: напряжение в стали от N и M, раствор в растянутой зоне не работает
+            Dim WstT As Double: WstT = PI * (Deff ^ 4 - rd.Din ^ 4) / (32# * Deff)
+            o.Xc = 0#
+            o.SigS = (-Nser * 1000# / AsEff) + MserNmm / WstT
+        Else
+            CrackedState p.Dp, Deff, rd.Din, cc.Eb, Nser * 1000#, MserNmm, o.Xc, o.SigS
+        End If
         If o.SigS <= 0# Then
             o.Acrc = 0#
         Else
@@ -903,9 +1012,10 @@ Private Function BuildLines(ByRef p As TIn, ByRef o As TOut, ByVal acrcUlt As Do
     L(9) = "   M_crc = " & Format(o.Mcrc, "0.00") & " кН*м; x = " & Format(o.Xc, "0.0") & " мм; sigma_s = " & Format(o.SigS, "0.0") & " МПа"
     L(10) = "   a_crc = " & Format(o.Acrc, "0.000") & " мм (пред. " & Format(acrcUlt, "0.00") & " мм) -> " & PassTxt(o.Acrc <= acrcUlt)
     End If
+    L(1) = L(1) & " | " & IIf(p.N > 0#, "СЖАТИЕ", IIf(p.N < 0#, "РАСТЯЖЕНИЕ", "N = 0"))
     L(11) = "5. Несущая способность по грунту и тяге (СТО п. 6.4):"
     L(12) = "   Fd = " & Format(o.FdTot, "0.0") & " кН (только боковая поверхность, пята не учитывается)"
-    L(13) = "   Am = " & Format(o.Am, "0.0") & " кН; Ap_доп = " & Format(o.Ap, "0.0") & " кН (N = " & Format(p.N, "0.0") & " кН) -> " & PassTxt(Abs(p.N) <= o.Ap)
+    L(13) = "   Am = " & Format(o.Am, "0.0") & " кН; Ap_доп = " & Format(o.Ap, "0.0") & " кН (N = " & Format(-p.N, "0.0") & " кН) -> " & PassTxt(Abs(p.N) <= o.Ap)
     L(14) = "6. Горизонтальные деформации головы сваи (прил. В СП 24.13330; по составному сечению):"
     L(15) = "   K = " & Format(o.Kused, "0") & " кН/м4; alpha_eps = " & Format(o.AlphaE, "0.000") & " 1/м; u0 = " & _
             Format(o.U0, "0.00") & " мм (psi0 = " & Format(o.Psi, "0.0000") & " рад)"
@@ -932,6 +1042,7 @@ Public Sub CreateAtlantCalculationSheet()
     wb.Worksheets(sheetName).Delete
     On Error GoTo 0
     Application.DisplayAlerts = True
+    EnsureForcesSheet wb
     Set ws = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
     ws.Name = sheetName
     ws.Activate
@@ -984,7 +1095,7 @@ Public Sub CreateAtlantCalculationSheet()
         Array("Марка винтовой штанги «Атлант»", "73х11", "-"), _
         Array("Класс инъекционного раствора / бетона", "B20", "-"), _
         Array("Коэф. условий работы бетона gamma_cb", 0.85, "-"), _
-        Array("Расчетная продольная сила N (сжатие +)", 94, "кН"), _
+        Array("Расчетная продольная сила N (растяжение +, сжатие -)", -94, "кН"), _
         Array("Расчетный изгибающий момент M", 10, "кН*м"), _
         Array("Расчетная поперечная сила Q", 18, "кН"), _
         Array("Предельная ширина раскрытия трещин a_crc,ult", 0.3, "мм"), _
@@ -1061,14 +1172,14 @@ Public Sub CreateAtlantCalculationSheet()
     FormatSectionHeader ws.Range("I4:K4"), "3. РЕЗУЛЬТАТЫ ПРОВЕРОК И АВТОПОДБОР"
     Dim results As Variant
     results = Array( _
-        Array("Рекомендуемая мин. штанга (автоподбор)", _
-              "=SelectAtlantRod(C5,C7,C9,C10,C11,F6:F11,G6:G11,C12,C13,C17,C18,C19,C20,C8,C21,C14,C15,C16,0,C22,(C23=""Только сталь""))", "-", "General"), _
-        Array("Коэф. использования прочности на изгиб K_пр", _
-              "=CheckAtlantStrength(C5,C6,C7,C9,C10,C17,C18,C20,C8,C21,(C23=""Только сталь""))", "<= 1,00", "0.000"), _
-        Array("Коэф. использования на поперечную силу K_Q", _
-              "=CheckAtlantShearQ(C5,C6,C7,C9,C11,C20,C8,(C23=""Только сталь""))", "<= 1,00", "0.000"), _
-        Array("Ширина раскрытия трещин a_crc", _
-              "=CalcAtlantCrackWidth(C5,C6,C7,C9,C10,C17,C18,C20,C21,C22,(C23=""Только сталь""))", "мм", "0.000"), _
+        Array("Рекомендуемая мин. штанга (автоподбор, все сечения листа Усилия_CSV)", _
+              "=SelectAtlantRod(C5,C7,C9,C10,C11,F6:F11,G6:G11,C12,C13,C17,C18,C19,C20,C8,C21,C14,C15,C16,0,C22,(C23=""Только сталь""),'" & FORCES_SHEET & "'!" & FORCES_RANGE & ")", "-", "General"), _
+        Array("K_пр (макс. по сечениям листа Усилия_CSV, иначе по C9:C11)", _
+              "=CheckAtlantStrength(C5,C6,C7,C9,C10,C17,C18,C20,C8,C21,(C23=""Только сталь""),'" & FORCES_SHEET & "'!" & FORCES_RANGE & ")", "<= 1,00", "0.000"), _
+        Array("K_Q (макс. по сечениям листа Усилия_CSV, иначе по C9:C11)", _
+              "=CheckAtlantShearQ(C5,C6,C7,C9,C11,C20,C8,(C23=""Только сталь""),'" & FORCES_SHEET & "'!" & FORCES_RANGE & ")", "<= 1,00", "0.000"), _
+        Array("Ширина раскрытия трещин a_crc (макс. по сечениям)", _
+              "=CalcAtlantCrackWidth(C5,C6,C7,C9,C10,C17,C18,C20,C21,C22,(C23=""Только сталь""),'" & FORCES_SHEET & "'!" & FORCES_RANGE & ")", "мм", "0.000"), _
         Array("Несущая способность по грунту Fd (боковая поверхность)", _
               "=CalcAtlantSoilLayeredFd(C5,C6,F6:F11,G6:G11,C19,FALSE,C20)", "кН", "0.0"), _
         Array("Допускаемая осевая нагрузка на сваю Ap", _
@@ -1115,8 +1226,10 @@ Public Sub CreateAtlantCalculationSheet()
     ws.Range("B26").Value = "1. K и условия учета продольного изгиба – ориентировочные; принимать по изысканиям и СП 24 (табл. В.1)."
     ws.Range("B27").Value = "2. Fd по СТО п. 6.4.2 – только по боковой поверхности; сопротивление под нижним концом не учитывается."
     ws.Range("B28").Value = "3. Расчет сечения – инженерная модель; результат подлежит проверке в проектной организации."
-    ws.Range("B26:B28").Font.Color = RGB(100, 100, 100)
-    ws.Range("B26:B28").Font.Size = 9
+    ws.Range("B30").Value = "5. Знак N как в CSV: растяжение положительно, сжатие отрицательно; проверки (в т.ч. по всем сечениям) выполняются и для сжатых, и для растянутых свай."
+    ws.Range("B29").Value = "4. Если лист «Усилия_CSV» заполнен (макрос CreateAtlantReport), автоподбор и K проверяются по всем его сечениям, а не по C9:C11."
+    ws.Range("B26:B30").Font.Color = RGB(100, 100, 100)
+    ws.Range("B26:B30").Font.Size = 9
 
     ws.Calculate
     MsgBox "Расчетный лист «" & sheetName & "» успешно создан!", vbInformation, "Генератор шаблона Атлант"

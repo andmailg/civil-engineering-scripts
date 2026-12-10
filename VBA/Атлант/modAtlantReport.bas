@@ -23,6 +23,7 @@ Private gMz() As Double
 Private gQy() As Double
 Private gQz() As Double
 Private gMxMax As Double
+Private gEnd() As String
 
 Private wdApp As Object
 Private wdDoc As Object
@@ -64,11 +65,19 @@ End Function
 ' ------------------------------------------------------------------------------
 
 Private Function ReadAllText(ByVal path As String) As String
+    Dim cs As String, bom(0 To 2) As Byte, fb As Integer
+    cs = "windows-1251"
+    On Error Resume Next
+    fb = FreeFile
+    Open path For Binary Access Read As #fb
+    Get #fb, 1, bom
+    Close #fb
+    If bom(0) = &HEF And bom(1) = &HBB And bom(2) = &HBF Then cs = "utf-8"
     On Error GoTo Fallback
     Dim st As Object
     Set st = CreateObject("ADODB.Stream")
     st.Type = 2
-    st.Charset = "windows-1251"
+    st.Charset = cs
     st.Open
     st.LoadFromFile path
     ReadAllText = st.ReadText
@@ -82,6 +91,22 @@ Fallback:
     Get #ff, , b
     Close #ff
     ReadAllText = StrConv(b, vbUnicode)
+End Function
+
+' Подпись сечения: «4100 (J)» для таблиц и «4100, сечение J» для текста
+Private Function ElLbl(ByVal i As Long) As String
+    If gEnd(i) <> "" Then ElLbl = gEl(i) & " (" & gEnd(i) & ")" Else ElLbl = CStr(gEl(i))
+End Function
+
+Private Function ElTxt(ByVal i As Long) As String
+    If gEnd(i) <> "" Then ElTxt = gEl(i) & ", сечение " & gEnd(i) Else ElTxt = CStr(gEl(i))
+End Function
+
+Private Function IsNewKey(ByVal col As Collection, ByVal key As String) As Boolean
+    On Error Resume Next
+    col.Add 1, key
+    IsNewKey = (Err.Number = 0)
+    Err.Clear
 End Function
 
 ' Проверка числа без зависимости от региональных настроек Windows/Excel (IsNumeric зависит от них)
@@ -105,6 +130,7 @@ Private Function ParseCsv(ByVal path As String) As Boolean
     ReDim gMz(1 To UBound(lines) + 1)
     ReDim gQy(1 To UBound(lines) + 1)
     ReDim gQz(1 To UBound(lines) + 1)
+    ReDim gEnd(1 To UBound(lines) + 1)
     gCnt = 0: gMxMax = 0#
     For i = 0 To UBound(lines)
         f = Split(lines(i), ";")
@@ -116,6 +142,8 @@ Private Function ParseCsv(ByVal path As String) As Boolean
                 If True Then
                     gCnt = gCnt + 1
                     gEl(gCnt) = CLng(Val(Trim(f(3))))
+                    gEnd(gCnt) = UCase(Left$(Trim(f(8)), 1))        ' I / J – начальное/конечное сечение элемента
+                    If gEnd(gCnt) <> "I" And gEnd(gCnt) <> "J" Then gEnd(gCnt) = ""
                     gN(gCnt) = Val(Trim(f(11)))
                     gNc(gCnt) = Abs(gN(gCnt))
                     gQy(gCnt) = Val(Trim(f(12)))
@@ -220,7 +248,7 @@ Private Sub AddFormula(ByVal txt As String, ByVal num As String)
 End Sub
 
 ' body: строки через vbCr, ячейки через vbTab (без завершающего vbCr)
-Private Sub AddTable(ByVal body As String, ByVal nRows As Long, ByVal nCols As Long, Optional ByVal hlRow As Long = 0)
+Private Sub AddTable(ByVal body As String, ByVal nRows As Long, ByVal nCols As Long, Optional ByVal hlRow As Long = 0, Optional ByVal hlRow2 As Long = 0)
     Dim pos0 As Long, pos1 As Long, tb As Object
     pos0 = wdDoc.Content.End - 1
     wdDoc.Range(pos0, pos0).InsertAfter body & vbCr
@@ -240,8 +268,42 @@ Private Sub AddTable(ByVal body As String, ByVal nRows As Long, ByVal nCols As L
         tb.Rows(hlRow).Shading.BackgroundPatternColor = RGB(226, 239, 218)
         tb.Rows(hlRow).Range.Font.Bold = True
     End If
+    If hlRow2 > 0 Then
+        tb.Rows(hlRow2).Shading.BackgroundPatternColor = RGB(226, 239, 218)
+        tb.Rows(hlRow2).Range.Font.Bold = True
+    End If
     tb.AutoFitBehavior 2
     AddP "", "sp"
+End Sub
+
+' Передача на расчетный лист: таблица усилий, штанга, коррозия, режим «Только сталь»,
+' нагрузки наиболее нагруженного сечения выбранной штанги (сжатие N положительно)
+Private Sub PublishToSheet(ByVal rod As String, ByVal corr As Double, ByVal wIdx As Long)
+    Dim wsF As Worksheet, wsC As Worksheet, i As Long, arr() As Variant
+    If gCnt > 4999 Then MsgBox "Сечений больше 4999 – на лист будут переданы не все.", vbExclamation
+    Set wsF = EnsureForcesSheet(ThisWorkbook)
+    wsF.Range("A2:F5000").ClearContents
+    ReDim arr(1 To gCnt, 1 To 6)
+    For i = 1 To gCnt
+        arr(i, 1) = gEl(i): arr(i, 2) = gN(i): arr(i, 3) = gMy(i)
+        arr(i, 4) = gMz(i): arr(i, 5) = gQy(i): arr(i, 6) = gQz(i)
+    Next i
+    wsF.Range("A2").Resize(gCnt, 6).Value = arr
+    On Error Resume Next
+    Set wsC = ThisWorkbook.Worksheets("Расчет_Сваи_Атлант")
+    On Error GoTo 0
+    If wsC Is Nothing Then
+        MsgBox "Усилия записаны на лист «" & FORCES_SHEET & "». Расчетный лист не найден: создайте его макросом CreateAtlantCalculationSheet.", vbInformation
+        Exit Sub
+    End If
+    wsC.Range("C6").Value = rod
+    wsC.Range("C9").Value = gN(wIdx)
+    wsC.Range("C10").Value = gM(wIdx)
+    wsC.Range("C11").Value = gQ(wIdx)
+    wsC.Range("C20").Value = corr
+    wsC.Range("C23").Value = "Только сталь"
+    wsC.Calculate
+    MsgBox "Данные переданы на лист «Расчет_Сваи_Атлант» (штанга " & rod & ", коррозия " & Fmt_1(corr) & " мм, режим «Только сталь»).", vbInformation
 End Sub
 
 Private Sub SetupDocument()
@@ -277,6 +339,89 @@ End Sub
 ' ------------------------------------------------------------------------------
 ' ГЛАВНЫЙ МАКРОС
 ' ------------------------------------------------------------------------------
+
+' Случай нагружения: 0 – все сечения, 1 – сжатие (N <= 0), 2 – растяжение (N >= 0). Знаки как в файле: растяжение "+", сжатие "-".
+Private Function InCase(ByVal i As Long, ByVal cs As Long) As Boolean
+    Select Case cs
+        Case 0: InCase = True
+        Case 1: InCase = (gN(i) <= 0#)
+        Case 2: InCase = (gN(i) >= 0#)
+    End Select
+End Function
+
+Private Function LoadKind(ByVal n As Double) As String
+    If n < 0# Then
+        LoadKind = "сжатие"
+    ElseIf n > 0# Then
+        LoadKind = "растяжение"
+    Else
+        LoadKind = "N = 0"
+    End If
+End Function
+
+Private Function KindShort(ByVal n As Double) As String
+    If n < 0# Then
+        KindShort = "сж."
+    ElseIf n > 0# Then
+        KindShort = "раст."
+    Else
+        KindShort = "-"
+    End If
+End Function
+
+' K_max, K_q,max и номер самого нагруженного сечения среди сечений заданного случая; False – таких сечений нет
+Private Function EvalRodCase(ByVal rod As String, ByVal corr As Double, ByVal cs As Long, ByRef worst As Long, _
+                             ByRef kmax As Double, ByRef kqmax As Double) As Boolean
+    Dim Nu As Double, Mu As Double, Qu As Double, i As Long, k As Double
+    Nu = Prop(rod, corr, "Nu"): Mu = Prop(rod, corr, "Mu"): Qu = Prop(rod, corr, "Qu")
+    If Nu <= 0# Or Mu <= 0# Or Qu <= 0# Then Exit Function
+    kmax = -1#: kqmax = 0#: worst = 0
+    For i = 1 To gCnt
+        If InCase(i, cs) Then
+            k = gNc(i) / Nu + gM(i) / Mu
+            If k > kmax Then kmax = k: worst = i
+            If gQ(i) / Qu > kqmax Then kqmax = gQ(i) / Qu
+        End If
+    Next i
+    EvalRodCase = (worst > 0)
+End Function
+
+' Подраздел проверки выбранной штанги для сжатых (cs = 1) или растянутых (cs = 2) сечений
+Private Sub WriteCaseCheck(ByVal hdr As String, ByVal cs As Long, ByVal chosen As String, ByVal corr As Double, _
+                           ByVal Nu As Double, ByVal Mu As Double, ByVal Qu As Double)
+    Dim wc As Long, kc As Double, kqc As Double, i As Long, im As Long
+    AddP hdr, "h2"
+    If Not EvalRodCase(chosen, corr, cs, wc, kc, kqc) Then
+        If cs = 1 Then
+            AddP "Сечения со сжимающей продольной силой (N " & sLe & " 0) в файле отсутствуют, проверка не выполняется."
+        Else
+            AddP "Сечения с растягивающей продольной силой (N " & ChrW(8805) & " 0) в файле отсутствуют, проверка не выполняется."
+        End If
+        Exit Sub
+    End If
+    AddP "Наиболее нагруженное сечение " & sDash & " элемент " & ElTxt(wc) & ": N = " & Fmt_2(gN(wc)) & " кН (" & LoadKind(gN(wc)) & "), My = " & Fmt_2(gMy(wc)) & _
+         " кН" & sDot & "м, Mz = " & Fmt_2(gMz(wc)) & " кН" & sDot & "м, Qy = " & Fmt_2(gQy(wc)) & " кН, Qz = " & Fmt_2(gQz(wc)) & " кН."
+    AddP "M = " & sSqrt & "(" & Pr(gMy(wc)) & sSq & " + " & Pr(gMz(wc)) & sSq & ") = " & Fmt_2(gM(wc)) & " кН" & sDot & "м;   Q = " & sSqrt & "(" & _
+         Pr(gQy(wc)) & sSq & " + " & Pr(gQz(wc)) & sSq & ") = " & Fmt_2(gQ(wc)) & " кН."
+    AddP "K = |N| / Nu + M / Mu = " & Fmt_2(gNc(wc)) & " / " & Fmt_1(Nu) & " + " & Fmt_2(gM(wc)) & " / " & Fmt_3(Mu) & " = " & Fmt_3(gNc(wc) / Nu) & " + " & _
+         Fmt_3(gM(wc) / Mu) & " = " & Fmt_3(kc) & IIf(kc <= 1#, " " & sLe & " 1 " & sDash & " условие выполнено;", " > 1 " & sDash & " условие не выполнено;") & _
+         "   Kq = Q / Qu = " & Fmt_2(gQ(wc)) & " / " & Fmt_1(Qu) & " = " & Fmt_3(gQ(wc) / Qu) & IIf(gQ(wc) / Qu <= 1#, " " & sLe & " 1 " & sDash & " условие выполнено.", " > 1 " & sDash & " условие не выполнено.")
+    For i = 1 To gCnt
+        If InCase(i, cs) Then
+            If im = 0 Then
+                im = i
+            ElseIf gNc(i) > gNc(im) Then
+                im = i
+            End If
+        End If
+    Next i
+    AddP "Максимальная осевая сила в данном случае |N| = " & Fmt_2(gNc(im)) & " кН (элемент " & ElTxt(im) & ") составляет " & Fmt_3(gNc(im) / Nu) & " от Nu."
+    If cs = 1 Then
+        AddP "Штанга принята раскрепленной по длине (раздел 2), продольный изгиб отдельно не проверяется."
+    Else
+        AddP "При растяжении проверка продольного изгиба не требуется; прочность проверяется по растянутой штанге."
+    End If
+End Sub
 
 Public Sub CreateAtlantReport()
     On Error GoTo EH
@@ -320,6 +465,10 @@ Public Sub CreateAtlantReport()
 
     Dim wCh As Long, kCh As Double, kqCh As Double
     EvalRod chosen, corr, wCh, kCh, kqCh
+    Dim wCc As Long, kCc As Double, kqCc As Double, hasC As Boolean
+    Dim wCt As Long, kCt As Double, kqCt As Double, hasT As Boolean
+    hasC = EvalRodCase(chosen, corr, 1, wCc, kCc, kqCc)
+    hasT = EvalRodCase(chosen, corr, 2, wCt, kCt, kqCt)
     Dim Nu As Double, Mu As Double, Qu As Double, RyD As Double, RyN As Double, A0 As Double, Aef As Double
     Dim Wm As Double, Dout As Double, Din As Double, AsK As Double, AsEf As Double, Deff As Double
     Nu = Prop(chosen, corr, "Nu"): Mu = Prop(chosen, corr, "Mu"): Qu = Prop(chosen, corr, "Qu")
@@ -328,19 +477,32 @@ Public Sub CreateAtlantReport()
     Din = Prop(chosen, corr, "Din"): AsK = Prop(chosen, 0#, "As")
     AsEf = Prop(chosen, corr, "As"): Deff = Dout - 2# * corr
 
-    ' максимумы
-    Dim ixN As Long, ixM As Long, ixQ As Long
-    ixN = 1: ixM = 1: ixQ = 1
-    For i = 2 To gCnt
-        If gNc(i) > gNc(ixN) Then ixN = i
+    ' максимумы: сжатие и растяжение отдельно
+    Dim ixNc As Long, ixNt As Long, ixM As Long, ixQ As Long
+    ixM = 1: ixQ = 1
+    For i = 1 To gCnt
+        If gN(i) < 0# Then
+            If ixNc = 0 Then
+                ixNc = i
+            ElseIf gN(i) < gN(ixNc) Then
+                ixNc = i
+            End If
+        ElseIf gN(i) > 0# Then
+            If ixNt = 0 Then
+                ixNt = i
+            ElseIf gN(i) > gN(ixNt) Then
+                ixNt = i
+            End If
+        End If
         If gM(i) > gM(ixM) Then ixM = i
         If gQ(i) > gQ(ixQ) Then ixQ = i
     Next i
 
     ' группы элементов по сотням
     Dim gKey(1 To 200) As Long, gC(1 To 200) As Long, gMin(1 To 200) As Long, gMax(1 To 200) As Long
-    Dim gNm(1 To 200) As Double, gMm(1 To 200) As Double, gQm(1 To 200) As Double
-    Dim nG As Long, gi As Long, found As Boolean
+    Dim gNm(1 To 200) As Double, gNt(1 To 200) As Double, gMm(1 To 200) As Double, gQm(1 To 200) As Double
+    Dim nG As Long, gi As Long, found As Boolean, nEl As Long, seen As Collection
+    Set seen = New Collection
     For i = 1 To gCnt
         found = False
         For gi = 1 To nG
@@ -349,10 +511,13 @@ Public Sub CreateAtlantReport()
         If Not found Then
             nG = nG + 1: gi = nG: gKey(gi) = gEl(i) \ 100: gMin(gi) = gEl(i): gMax(gi) = gEl(i)
         End If
-        gC(gi) = gC(gi) + 1
+        If IsNewKey(seen, CStr(gEl(i))) Then
+            gC(gi) = gC(gi) + 1: nEl = nEl + 1
+        End If
         If gEl(i) < gMin(gi) Then gMin(gi) = gEl(i)
         If gEl(i) > gMax(gi) Then gMax(gi) = gEl(i)
-        If gNc(i) > gNm(gi) Then gNm(gi) = gNc(i)
+        If gN(i) < 0# And gNc(i) > gNm(gi) Then gNm(gi) = gNc(i)
+        If gN(i) > 0# And gNc(i) > gNt(gi) Then gNt(gi) = gNc(i)
         If gM(i) > gMm(gi) Then gMm(gi) = gM(i)
         If gQ(i) > gQm(gi) Then gQm(gi) = gQ(i)
     Next i
@@ -373,27 +538,34 @@ Public Sub CreateAtlantReport()
     AddP "Винтовая анкерная штанга «Атлант» (СТО 63317637-001-2019)", "sub"
 
     AddP "1. Исходные данные", "h1"
-    AddP "Внутренние усилия в элементах сваи приняты из файла «" & Mid(path, InStrRev(path, "\") + 1) & "». В файле " & gCnt & _
-         " расчетных сечений, объединенных в " & nG & " групп(ы) элементов. Нумерация элементов в таблицах соответствует нумерации в файле."
-    AddP "Принятые обозначения и знаки: N " & sDash & " продольная сила (в файле сжатие отрицательно, в расчете используется модуль |N|); " & _
+    Dim srcTxt As String
+    srcTxt = "В файле заданы усилия для " & nEl & " элементов, объединенных в " & nG & " групп(ы)."
+    If gCnt > nEl Then srcTxt = srcTxt & " Для каждого элемента приведены усилия в начальном (I) и конечном (J) сечениях, всего " & gCnt & " расчетных сечений."
+    srcTxt = srcTxt & " Нумерация элементов в таблицах соответствует нумерации в файле."
+    AddP "Внутренние усилия в элементах сваи приняты из файла «" & Mid(path, InStrRev(path, "\") + 1) & "». " & srcTxt
+    AddP "Принятые обозначения и знаки: N " & sDash & " продольная сила (в файле растяжение положительно, сжатие отрицательно; в формулах используется модуль |N|); " & _
          "My, Mz " & sDash & " изгибающие моменты в двух плоскостях; Qy, Qz " & sDash & " поперечные силы; наибольший по модулю крутящий момент Mx в файле " & _
-         "равен " & Fmt_2(gMxMax) & " кН" & sDot & "м. Усилия приняты как расчетные."
+         "равен " & Fmt_2(gMxMax) & " кН" & sDot & "м. Усилия приняты как расчетные. Проверки выполнены раздельно для сжатых (N " & sLe & " 0) и растянутых (N " & ChrW(8805) & " 0) сечений; сечения с N = 0 относятся к обоим случаям."
     AddP "Равнодействующие усилия в сечении:"
     AddFormula "M = " & sSqrt & "(My" & sSq & " + Mz" & sSq & "),   Q = " & sSqrt & "(Qy" & sSq & " + Qz" & sSq & ")", "1"
     AddP "Таблица 1 " & sDash & " Максимальные усилия по группам элементов", "cap"
-    tbl = "Группа элементов" & vbTab & "Сечений, шт." & vbTab & "|N|, кН" & vbTab & "M, кН" & sDot & "м" & vbTab & "Q, кН"
+    tbl = "Группа элементов" & vbTab & "Элементов, шт." & vbTab & "|N|, кН (сжатие)" & vbTab & "|N|, кН (растяжение)" & vbTab & "M, кН" & sDot & "м" & vbTab & "Q, кН"
     For gi = 1 To nG
-        tbl = tbl & vbCr & gMin(gi) & sDash & gMax(gi) & vbTab & gC(gi) & vbTab & Fmt_2(gNm(gi)) & vbTab & Fmt_2(gMm(gi)) & vbTab & Fmt_2(gQm(gi))
+        tbl = tbl & vbCr & gMin(gi) & sDash & gMax(gi) & vbTab & gC(gi) & vbTab & Fmt_2(gNm(gi)) & vbTab & Fmt_2(gNt(gi)) & vbTab & Fmt_2(gMm(gi)) & vbTab & Fmt_2(gQm(gi))
     Next gi
-    AddTable tbl, nG + 1, 5
-    AddP "Максимальные значения по всему массиву: |N| = " & Fmt_2(gNc(ixN)) & " кН (элемент " & gEl(ixN) & "); M = " & Fmt_2(gM(ixM)) & _
-         " кН" & sDot & "м (элемент " & gEl(ixM) & "); Q = " & Fmt_2(gQ(ixQ)) & " кН (элемент " & gEl(ixQ) & ")."
+    AddTable tbl, nG + 1, 6
+    Dim ext As String
+    ext = "Максимальные значения по всему массиву: "
+    If ixNc > 0 Then ext = ext & "|N| = " & Fmt_2(gNc(ixNc)) & " кН при сжатии (элемент " & ElTxt(ixNc) & "); " Else ext = ext & "сжатых сечений нет; "
+    If ixNt > 0 Then ext = ext & "|N| = " & Fmt_2(gNc(ixNt)) & " кН при растяжении (элемент " & ElTxt(ixNt) & "); " Else ext = ext & "растянутых сечений нет; "
+    ext = ext & "M = " & Fmt_2(gM(ixM)) & " кН" & sDot & "м (элемент " & ElTxt(ixM) & "); Q = " & Fmt_2(gQ(ixQ)) & " кН (элемент " & ElTxt(ixQ) & ")."
+    AddP ext
 
     AddP "2. Нормативная основа и допущения", "h1"
     AddP "Несущая способность по материалу определена по СТО 63317637-001-2019: характеристики штанг " & sDash & " таблица 5.1 (п. 5.1.6); " & _
          "коэффициент работы составной тяги " & sGam & "с = 0,95 (п. 6.4.1); коэффициент надежности по прочности тяги " & sGam & "m = 1,5 (п. 6.4.3)."
     AddP sDash & " Работа сечения учитывается только по стальной штанге (трубе); вклад инъекционного раствора и бокового отпора грунта не учитывается, что идет в запас.", "bul"
-    AddP sDash & " Штанга считается раскрепленной по длине грунтом и раствором, расчетная длина для проверки устойчивости не вводится. Если часть сваи работает на свободной длине или в слабых грунтах, устойчивость проверяется отдельно.", "bul"
+    AddP sDash & " Штанга считается раскрепленной по длине грунтом и раствором, расчетная длина для проверки устойчивости не вводится. Если часть сваи работает на свободной длине или в слабых грунтах, устойчивость проверяется отдельно. При растяжении проверка устойчивости не требуется.", "bul"
     AddP sDash & " Совместное действие N и M проверяется линейным условием взаимодействия по упругому моменту сопротивления (запас по сравнению с пластическим расчетом).", "bul"
     AddP sDash & " Обозначения по СП 16.13330: Ryn " & sDash & " нормативное, Ry " & sDash & " расчетное сопротивление стали. Нормативное сопротивление принято как Ryn = As/A0, где As " & sDash & _
          " несущая способность по материалу из табл. 5.1, A0 " & sDash & " номинальная площадь сечения штанги (без коррозии); расчетное Ry = " & sGam & "с" & sDot & "Ryn/" & sGam & "m, значения " & sGam & "с и " & sGam & _
@@ -414,33 +586,34 @@ Public Sub CreateAtlantReport()
 
     AddP "4. Результаты расчета", "h1"
     AddP "4.1. Подбор минимального типоразмера штанги", "h2"
-    AddP "Проверка выполнена для всех " & gCnt & " сечений по типоразмерам таблицы 5.1 в порядке возрастания несущей способности. " & _
-         "В таблице 2 приведены наиболее нагруженное сечение каждого типоразмера и коэффициенты использования."
+    AddP "Проверка выполнена для всех " & gCnt & " сечений по типоразмерам таблицы 5.1 в порядке возрастания несущей способности, раздельно для сжатых и растянутых сечений. " & _
+         "В таблице 2 приведены наиболее нагруженные сечения каждого типоразмера (в скобках " & sDash & " элемент и сечение) и коэффициенты использования."
     AddP "Таблица 2 " & sDash & " Подбор типоразмера штанги", "cap"
-    tbl = "Штанга" & vbTab & "D" & sMul & "d, мм" & vbTab & "Nu, кН" & vbTab & "Mu, кН" & sDot & "м" & vbTab & "Qu, кН" & vbTab & "Критич. элемент" & vbTab & "K" & vbTab & "Kq" & vbTab & "Результат"
-    Dim hl As Long, okr As String
+    tbl = "Штанга" & vbTab & "D" & sMul & "d, мм" & vbTab & "Nu, кН" & vbTab & "Mu, кН" & sDot & "м" & vbTab & "Qu, кН" & vbTab & "K, сжатие (элемент)" & vbTab & _
+          "K, растяжение (элемент)" & vbTab & "Kq" & vbTab & "Результат"
+    Dim hl As Long, okr As String, cC As String, cT As String, wc2 As Long, kc2 As Double, kqc2 As Double
     For i = LBound(rods) To UBound(rods)
         If EvalRod(CStr(rods(i)), corr, w, k, kq) Then
             If k <= 1# And kq <= 1# Then okr = "проходит" Else okr = "не проходит"
+            If EvalRodCase(CStr(rods(i)), corr, 1, wc2, kc2, kqc2) Then cC = Fmt_3(kc2) & " (" & ElLbl(wc2) & ")" Else cC = "-"
+            If EvalRodCase(CStr(rods(i)), corr, 2, wc2, kc2, kqc2) Then cT = Fmt_3(kc2) & " (" & ElLbl(wc2) & ")" Else cT = "-"
             tbl = tbl & vbCr & rods(i) & vbTab & Fmt_0(Prop(CStr(rods(i)), corr, "Dout")) & sMul & Fmt_0(Prop(CStr(rods(i)), corr, "Din")) & vbTab & _
                   Fmt_1(Prop(CStr(rods(i)), corr, "Nu")) & vbTab & Fmt_3(Prop(CStr(rods(i)), corr, "Mu")) & vbTab & Fmt_1(Prop(CStr(rods(i)), corr, "Qu")) & vbTab & _
-                  gEl(w) & vbTab & Fmt_3(k) & vbTab & Fmt_3(kq) & vbTab & okr
+                  cC & vbTab & cT & vbTab & Fmt_3(kq) & vbTab & okr
         Else
-            tbl = tbl & vbCr & rods(i) & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "сечение съедено коррозией"
+            tbl = tbl & vbCr & rods(i) & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "-" & vbTab & "сечение съедено коррозией"
         End If
         If CStr(rods(i)) = chosen Then hl = i - LBound(rods) + 2
     Next i
     AddTable tbl, UBound(rods) - LBound(rods) + 2, 9, hl
     If kFirst > 1# And chosen <> first Then
-        AddP "Штанга " & first & " не удовлетворяет условию (5): в элементе " & gEl(wFirst) & " коэффициент K = " & Fmt_3(kFirst) & _
+        AddP "Штанга " & first & " не удовлетворяет условию (5): в элементе " & ElTxt(wFirst) & " (" & LoadKind(gN(wFirst)) & ") коэффициент K = " & Fmt_3(kFirst) & _
              " > 1. Минимальный типоразмер, удовлетворяющий всем проверкам, " & sDash & " штанга " & chosen & "."
     Else
         AddP "Минимальный типоразмер таблицы 5.1 " & sDash & " штанга " & chosen & " " & sDash & " удовлетворяет всем проверкам."
     End If
 
-    AddP "4.2. Проверка штанги " & chosen & " в расчетном сечении", "h2"
-    AddP "Наиболее нагруженное сечение " & sDash & " элемент " & gEl(wCh) & ": N = " & Fmt_2(gNc(wCh)) & " кН (сжатие), My = " & Fmt_2(gMy(wCh)) & _
-         " кН" & sDot & "м, Mz = " & Fmt_2(gMz(wCh)) & " кН" & sDot & "м, Qy = " & Fmt_2(gQy(wCh)) & " кН, Qz = " & Fmt_2(gQz(wCh)) & " кН."
+    AddP "4.2. Расчетные характеристики штанги " & chosen, "h2"
     If corr > 0# Then
         AddP "Геометрия штанги " & chosen & " (номинал, без коррозии): D = " & Fmt_0(Dout) & " мм, d = " & Fmt_0(Din) & " мм, A0 = " & Fmt_1(A0) & " мм" & sSq & _
              ", As = " & Fmt_0(AsK) & " кН (табл. 5.1)."
@@ -454,11 +627,9 @@ Public Sub CreateAtlantReport()
     AddP "Nu = 0,95 " & sDot & " " & Fmt_1(AsEf) & " / 1,5 = " & Fmt_1(Nu) & " кН."
     AddP "Mu = Ry " & sDot & " W = " & Fmt_1(RyD) & " " & sDot & " " & Fmt_0(Wm) & " = " & Fmt_0(RyD * Wm) & " Н" & sDot & "мм = " & Fmt_3(Mu) & " кН" & sDot & "м."
     AddP "Qu = 0,58 " & sDot & " Ry " & sDot & " A / 2 = 0,58 " & sDot & " " & Fmt_1(RyD) & " " & sDot & " " & Fmt_1(Aef) & " / 2 = " & Fmt_0(0.58 * RyD * Aef / 2#) & " Н = " & Fmt_1(Qu) & " кН."
-    AddP "M = " & sSqrt & "(" & Pr(gMy(wCh)) & sSq & " + " & Pr(gMz(wCh)) & sSq & ") = " & Fmt_2(gM(wCh)) & " кН" & sDot & "м;   Q = " & sSqrt & "(" & _
-         Pr(gQy(wCh)) & sSq & " + " & Pr(gQz(wCh)) & sSq & ") = " & Fmt_2(gQ(wCh)) & " кН."
-    AddP "K = " & Fmt_2(gNc(wCh)) & " / " & Fmt_1(Nu) & " + " & Fmt_2(gM(wCh)) & " / " & Fmt_3(Mu) & " = " & Fmt_3(gNc(wCh) / Nu) & " + " & Fmt_3(gM(wCh) / Mu) & _
-         " = " & Fmt_3(kCh) & " " & sLe & " 1 " & sDash & " условие выполнено;   Kq = " & Fmt_2(gQ(wCh)) & " / " & Fmt_1(Qu) & " = " & Fmt_3(kqCh) & " " & sLe & " 1 " & sDash & " условие выполнено."
-    AddP "Максимальная осевая сила " & Fmt_2(gNc(ixN)) & " кН (элемент " & gEl(ixN) & ") составляет " & Fmt_3(gNc(ixN) / Nu) & " от Nu. Результаты по всем сечениям приведены в приложении А."
+    WriteCaseCheck "4.3. Проверка штанги " & chosen & " при сжатии", 1, chosen, corr, Nu, Mu, Qu
+    WriteCaseCheck "4.4. Проверка штанги " & chosen & " при растяжении", 2, chosen, corr, Nu, Mu, Qu
+    AddP "Результаты по всем сечениям приведены в приложении А."
 
     AddP "5. Чувствительность к коррозии (п. 5.3.4 СТО)", "h1"
     AddP "Для постоянных конструкций без дополнительной антикоррозионной защиты уменьшение наружного диаметра принято на удвоенную глубину коррозии за 60 лет " & _
@@ -484,19 +655,24 @@ Public Sub CreateAtlantReport()
          "). Вместо увеличения типоразмера может быть принята дополнительная защита по п. 5.3.3 (цинкование, пластиковая труба)."
 
     AddP "6. Вывод", "h1"
-    AddP "По несущей способности по материалу минимально допустимым типоразмером является винтовая анкерная штанга " & chosen & ". Максимальный коэффициент использования K = " & _
-         Fmt_3(kCh) & " (элемент " & gEl(wCh) & "), по поперечной силе Kq = " & Fmt_3(kqCh) & "."
+    Dim vs As String
+    vs = "По несущей способности по материалу минимально допустимым типоразмером является винтовая анкерная штанга " & chosen & ". Максимальные коэффициенты использования: "
+    If hasC Then vs = vs & "при сжатии K = " & Fmt_3(kCc) & " (элемент " & ElTxt(wCc) & ")"
+    If hasC And hasT Then vs = vs & ", "
+    If hasT Then vs = vs & "при растяжении K = " & Fmt_3(kCt) & " (элемент " & ElTxt(wCt) & ")"
+    vs = vs & "; по поперечной силе Kq = " & Fmt_3(kqCh) & "."
+    AddP vs
 
     Dim pgA As Object
     Set pgA = AddP("Приложение А. Проверка штанги " & chosen & " по всем сечениям", "h1")
     pgA.PageBreakBefore = True
-    AddP "Выделено наиболее нагруженное сечение. Nu = " & Fmt_1(Nu) & " кН; Mu = " & Fmt_3(Mu) & " кН" & sDot & "м; Qu = " & Fmt_1(Qu) & " кН."
-    tbl = "Элемент" & vbTab & "|N|, кН" & vbTab & "M, кН" & sDot & "м" & vbTab & "Q, кН" & vbTab & "|N|/Nu" & vbTab & "M/Mu" & vbTab & "K" & vbTab & "Q/Qu"
+    AddP "Выделены наиболее нагруженные сечения при сжатии и при растяжении. Nu = " & Fmt_1(Nu) & " кН; Mu = " & Fmt_3(Mu) & " кН" & sDot & "м; Qu = " & Fmt_1(Qu) & " кН."
+    tbl = "Элемент (сечение)" & vbTab & "N, кН" & vbTab & "Вид" & vbTab & "M, кН" & sDot & "м" & vbTab & "Q, кН" & vbTab & "|N|/Nu" & vbTab & "M/Mu" & vbTab & "K" & vbTab & "Q/Qu"
     For i = 1 To gCnt
-        tbl = tbl & vbCr & gEl(i) & vbTab & Fmt_2(gNc(i)) & vbTab & Fmt_2(gM(i)) & vbTab & Fmt_2(gQ(i)) & vbTab & Fmt_3(gNc(i) / Nu) & vbTab & _
+        tbl = tbl & vbCr & ElLbl(i) & vbTab & Fmt_2(gN(i)) & vbTab & KindShort(gN(i)) & vbTab & Fmt_2(gM(i)) & vbTab & Fmt_2(gQ(i)) & vbTab & Fmt_3(gNc(i) / Nu) & vbTab & _
               Fmt_3(gM(i) / Mu) & vbTab & Fmt_3(gNc(i) / Nu + gM(i) / Mu) & vbTab & Fmt_3(gQ(i) / Qu)
     Next i
-    AddTable tbl, gCnt + 1, 8, wCh + 1
+    AddTable tbl, gCnt + 1, 9, IIf(hasC, wCc + 1, 0), IIf(hasT, wCt + 1, 0)
 
     ' сохранение рядом с CSV
     Dim outPath As String
@@ -506,6 +682,11 @@ Public Sub CreateAtlantReport()
     On Error GoTo EH
     wdApp.Visible = True
     wdApp.Activate
+    If MsgBox("Передать усилия из CSV и результат на расчетный лист «Расчет_Сваи_Атлант»?" & vbCrLf & _
+              "Усилия будут записаны на лист «Усилия_CSV», автоподбор штанги на расчетном листе даст тот же результат, что и записка.", _
+              vbYesNo + vbQuestion, "Атлант: передача на лист") = vbYes Then
+        PublishToSheet chosen, corr, wCh
+    End If
     MsgBox "Записка сформирована: подобрана штанга " & chosen & "." & vbCrLf & "Прочитано сечений из CSV: " & gCnt & vbCrLf & "Файл: " & outPath, vbInformation, "Атлант: записка"
     Exit Sub
 EH:
