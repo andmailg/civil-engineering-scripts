@@ -75,7 +75,7 @@ Public Function SectionType_SP16(ByVal Marking As String, Optional ByVal InWebPl
     End Select
 End Function
 
-' ¬ывод типа сечени€ по таблице 7 с учетом провер€емых плоскостей X-X и Y-Y
+' ¬ывод типа сечени€ по таблице 7 с учетом провер€емых плоскостей x-x и y-y
 ' ≈сли заданы обе плоскости и типы различаютс€ (двутавр > 500 мм), возвращает "a / b"
 Public Function SectionType2D_SP16(ByVal Marking As String, _
                                    Optional ByVal mux As Variant, Optional ByVal Ix_mm4 As Variant, _
@@ -171,7 +171,7 @@ Public Function Phi_SP16(ByVal LambdaBar As Double, ByVal SectionType As String)
         Exit Function
     End If
     
-    If LambdaBar = 0 Then
+    If LambdaBar < 0.000001 Then
         Phi_SP16 = 1#
         Exit Function
     End If
@@ -185,6 +185,9 @@ Public Function Phi_SP16(ByVal LambdaBar As Double, ByVal SectionType As String)
         End If
     End If
     
+    ' “ип c при LambdaBar < 0,6: норма значение не задаЄт; прин€то по (8), но не более 1 (в запас)
+    If LambdaBar < 0.6 And phi > 1# Then phi = 1#
+
     Phi_SP16 = phi
 End Function
 

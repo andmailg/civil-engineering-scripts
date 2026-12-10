@@ -33,23 +33,23 @@ SECTION_LEN_TO_MM = 1.0  # Множитель длины в файле сече�
 #   True  — соосные КЭ объединяются в единый стержень до узла со скачком усилий;
 #   False — поиск раскреплений отключён: скачки игнорируются, все соосные КЭ
 #           безусловно объединяются в единый суперэлемент.
-FIND_BRACES_Y = True  # Поиск раскреплений в плоскости X-Z (для длины Ly, изгиб отн. оси Y)
-FIND_BRACES_Z = False  # Поиск раскреплений в плоскости X-Y (для длины Lz, изгиб отн. оси Z)
+FIND_BRACES_y = True  # Поиск раскреплений в плоскости x-z (для длины Ly, изгиб отн. оси y)
+FIND_BRACES_z = False  # Поиск раскреплений в плоскости x-y (для длины Lz, изгиб отн. оси z)
 
 # Общие пороги скачков усилий в узлах (для плоскостей с FIND_BRACES_* = True):
 FORCE_JUMP_TOL_KN = 0.5    # Порог скачка сил (N, Qy, Qz), кН
 MOMENT_JUMP_TOL_KNM = 0.5  # Порог скачка моментов (My, Mz), кН·м
 
 # --- Материал и условия работы ------------------------------------------------
-RY = 240.0       # Расчётное сопротивление стали Ry, МПа (Н/мм2)
+RY = 245.0       # Расчётное сопротивление стали Ry, МПа (Н/мм2)
 RS = 0.58 * RY   # Расчётное сопротивление сдвигу Rs, МПа (табл. 2 СП 16)
 E = 206000.0     # Модуль упругости стали E, МПа
 # Коэффициент условий работы gamma_c — принимается по табл. 1 СП 16.13330.2017
 # (или по разделам 16-18 для опор ВЛ и т.п.); если ни одна позиция не подходит — 1.0.
 # Значения табл. 1 учитываются раздельно и совместно не применяются (прим. 1).
 GAMMA_C = 0.85
-MU_Y = 1.0       # Коэффициент расчётной длины mu_y (изгиб относительно оси Y, в плоскости X-Z)
-MU_Z = 2.0       # Коэффициент расчётной длины mu_z (изгиб относительно оси Z, в плоскости X-Y)
+MU_y = 1.0       # Коэффициент расчётной длины mu_y (изгиб относительно оси y, в плоскости x-z)
+MU_z = 2.0       # Коэффициент расчётной длины mu_z (изгиб относительно оси z, в плоскости x-y)
 # Роль элемента (для предельной гибкости, табл. 32 и 33 СП 16.13330.2017).
 # Ключ -> позиции таблиц 32 (сжатые) / 33 (растянутые):
 #   "column"           - основные колонны                                   (32: поз. 4;  33: нет, как поз. 5)
@@ -78,7 +78,15 @@ ROLE = "column"
 TENSION_LOAD = "static"
 # П. 10.4.2: для конструкций группы 4 (приложение В СП 16) предельная гибкость повышается на 10%.
 STRUCTURE_GROUP_4 = False
-CURVE = "a"      # Кривая устойчивости по СП 16 (табл. 7): "a" | "b" | "c"
+CURVE = "a"      # Тип сечения для кривой устойчивости по СП 16 (табл. 7): "a" | "b" | "c"
+                 # (прим. 1 к табл. 7: прокатные двутавры высотой св. 500 мм при расчёте
+                 #  на устойчивость в плоскости стенки - тип "a")
+# Прокатный двутавр (п. 7.1.3): расчёт на устойчивость при центральном сжатии допускается
+# выполнять по формуле (7а) с коэффициентом gamma_res вместо формулы (7).
+#   False - формула (7);  True - формула (7а), gamma_res по Ry и условной гибкости.
+# Только для прокатных двутавров (SECTION_TYPE_D2 = 5 или 8). На прочность, сдвиг и
+# внецентренное сжатие (phi_e) gamma_res не влияет.
+ROLLED_I_BEAM = False
 
 # --- Параметры для расчёта коэффициента eta по таблице Д.2 СП 16.13330.2017 ---
 # Тип сечения по табл. Д.2 (целое число от 1 до 11):
@@ -97,8 +105,8 @@ A1_H = 0.0           # Отношение a1 / h <= 0.15 для несиммет
 
 # Пластическая проверка прочности (необязательно; None - только упругая проверка).
 # Применяется по формуле (105) СП 16 только при растяжении и при tau <= 0.5 Rs:
-PLASTIC_CY = None  # коэффициент учёта пластических деформаций при изгибе My (табл. Е.1)
-PLASTIC_CZ = None  # то же для Mz
+PLASTIC_cy = None  # коэффициент учёта пластических деформаций при изгибе My (табл. Е.1)
+PLASTIC_cz = None  # то же для Mz
 PLASTIC_N = None   # показатель степени при продольной силе n (табл. Е.1)
 
 # ==============================================================================
@@ -118,7 +126,7 @@ PLASTIC_N = None   # показатель степени при продольн
 
 # Коэффициенты alpha, beta для кривых устойчивости (табл. 7, п. 7.1.3 СП 16.13330.2017)
 CURVE_COEFF = {"a": (0.03, 0.06), "b": (0.04, 0.09), "c": (0.04, 0.14)}
-# Условная гибкость, выше которой phi по формуле (8) не принимается больше 7.6 / lam_bar^2
+# Условная гибкость, свыше которой phi по формуле (8) принимается не более 7.6 / lam_bar^2
 PHI_CAP_LAMBDA = {"a": 3.8, "b": 4.4, "c": 5.8}
 
 # Табл. 32 и 33 СП 16.13330.2017 (с Изм. 2, 6):
@@ -169,18 +177,52 @@ def _collect_chain_lengths(seg_lengths: dict, adj: dict) -> dict:
 
 
 def calc_phi(lambda_bar: float, curve: str) -> float:
-    """Коэффициент устойчивости при центральном сжатии phi (п. 7.1.3, формулы (8), (9),
-    табл. 7 СП 16.13330.2017) для кривой устойчивости a, b или c."""
-    if lambda_bar <= 0.4:
+    """Коэффициент устойчивости при центральном сжатии phi (п. 7.1.3 СП 16.13330.2017,
+    формулы (8), (9), табл. 7) для типа сечения a, b или c.
+    - при lam_bar >= 0.6 - по формуле (8);
+    - phi не более 7.6 / lam_bar^2 при lam_bar > 3.8 / 4.4 / 5.8 для типов a / b / c;
+    - при lam_bar < 0.6 для типов a и b phi = 1;
+    - при lam_bar < 0.6 для типа c норма значение не задаёт: принято по формуле (8),
+      но не более 1 (в запас)."""
+    lam_bar = float(lambda_bar)
+    if lam_bar < 0.6 and curve in ("a", "b"):
+        return 1.0
+    if lam_bar < 1e-9:
         return 1.0
     alpha, beta = CURVE_COEFF[curve]
-    delta = 9.87 * (1.0 - alpha + beta * lambda_bar) + lambda_bar ** 2
-    phi = 0.5 * (delta - math.sqrt(delta ** 2 - 39.48 * lambda_bar ** 2)) / (lambda_bar ** 2)
-    # phi по (8) не более 7.6 / lam_bar^2 начиная с lam_bar = 3.8 / 4.4 / 5.8 для типов a / b / c
-    # (значения совпадают с табл. Д.1)
-    if lambda_bar >= PHI_CAP_LAMBDA[curve]:
-        phi = min(phi, 7.6 / (lambda_bar ** 2))
-    return min(1.0, max(0.01, phi))
+    delta = 9.87 * (1.0 - alpha + beta * lam_bar) + lam_bar ** 2                  # (9)
+    phi = 0.5 * (delta - math.sqrt(max(0.0, delta ** 2 - 39.48 * lam_bar ** 2))) / lam_bar ** 2  # (8)
+    if lam_bar > PHI_CAP_LAMBDA[curve]:
+        phi = min(phi, 7.6 / lam_bar ** 2)
+    if lam_bar < 0.6:
+        phi = min(phi, 1.0)
+    return phi
+
+
+def _gamma_res_ry245(lambda_bar: float) -> float:
+    """gamma_res для Ry = 245 МПа (С255): 1 при lam_bar <= 3; 0.1*lam_bar + 0.7 при lam_bar > 3."""
+    return 1.0 if lambda_bar <= 3.0 else 0.1 * lambda_bar + 0.7
+
+
+def _gamma_res_ry390(lambda_bar: float) -> float:
+    """gamma_res для Ry = 390 МПа (С390): 1 при lam_bar <= 5; 0.02*lam_bar + 0.9 при lam_bar > 5."""
+    return 1.0 if lambda_bar <= 5.0 else 0.02 * lambda_bar + 0.9
+
+
+def calc_gamma_res(lambda_bar: float, ry: float) -> float:
+    """Коэффициент gamma_res учёта распределения остаточных напряжений (п. 7.1.3, формула (7а)),
+    только для прокатных двутавров.
+    - Ry <= 245 МПа - как для Ry = 245 МПа;
+    - Ry >= 390 МПа - как для Ry = 390 МПа;
+    - 245 < Ry < 390 МПа - линейная интерполяция по Ry между значениями gamma_res
+      для 245 и 390 МПа при той же условной гибкости lam_bar."""
+    g245 = _gamma_res_ry245(lambda_bar)
+    if ry <= 245.0:
+        return g245
+    g390 = _gamma_res_ry390(lambda_bar)
+    if ry >= 390.0:
+        return g390
+    return g245 + (g390 - g245) * (ry - 245.0) / (390.0 - 245.0)
 
 
 def _eta_type5(lam: float, m: float, af_aw: float) -> float:
@@ -365,12 +407,14 @@ def check_element_sp16(
     R = RY * GAMMA_C
 
     # Расчётная длина и гибкости по обеим осям
-    Lef_y = Ly_m * 1000.0 * MU_Y
-    Lef_z = Lz_m * 1000.0 * MU_Z
+    Lef_y = Ly_m * 1000.0 * MU_y
+    Lef_z = Lz_m * 1000.0 * MU_z
     lam_y, lam_z = Lef_y / sec["ry"], Lef_z / sec["rz"]
     lam = max(lam_y, lam_z)
     lam_bar = lam * math.sqrt(RY / E)
     phi = calc_phi(lam_bar, curve)
+    # Формула (7а) для прокатных двутавров: gamma_res в знаменателе; иначе формула (7)
+    gamma_res = calc_gamma_res(lam_bar, RY) if sec["rolled_i"] else 1.0
 
     is_compressed = N < -1.0
     N_comp = abs(N) if is_compressed else 0.0
@@ -397,7 +441,7 @@ def check_element_sp16(
     note = ""
     phi_for_alpha = phi  # для alpha в табл. 32 при внецентренном сжатии берётся phi_e
     if is_compressed:
-        k_stab_axial = N_comp / (phi * A * R)
+        k_stab_axial = N_comp / (gamma_res * phi * A * R)  # (7) / (7а)
         # Сжатие с изгибом (п. 9.2.2): по результирующему моменту и меньшему W (в запас)
         if M_res > 1.0:
             W_min = min(Wy, Wz)
@@ -451,6 +495,9 @@ def check_element_sp16(
     k_max = max(k_strength, k_shear, k_stab_axial, k_stab_ecc, k_slend)
     status = "OK" if k_max <= 1.0 else "НЕ ПРОХОДИТ"
     return {
+        "lam_bar": round(lam_bar, 3),
+        "phi": round(phi, 4),
+        "gamma_res": round(gamma_res, 4),
         "eta (табл. Д.2)": eta_val,
         "Прочность (N+M)": round(k_strength, 3),
         "Сдвиг (Q)": round(k_shear, 3),
@@ -668,7 +715,7 @@ def load_section_table(path: str) -> tuple:
 
 
 def load_nodes(path: str) -> dict:
-    """Читает координаты узлов: {номер: (x, y, z)} в метрах (файл обязателен)."""
+    """Читает координаты узлов: {номер: (X, Y, Z)} в метрах (файл обязателен)."""
     text = read_text(path)
     df = pd.read_csv(io.StringIO(text), sep=None, engine="python", dtype=str)
     cols = {c: " ".join(str(c).split()).lower() for c in df.columns}
@@ -680,17 +727,17 @@ def load_nodes(path: str) -> dict:
         return None
 
     c_id = pick(("узел", "node", "№", "номер", "id"))
-    c_x, c_y, c_z = pick(("x",)), pick(("y",)), pick(("z",))
-    if None in (c_id, c_x, c_y, c_z):
+    c_X, c_Y, c_Z = pick(("x",)), pick(("y",)), pick(("z",))
+    if None in (c_id, c_X, c_Y, c_Z):
         df = pd.read_csv(io.StringIO(text), sep=None, engine="python", dtype=str, header=None)
-        c_id, c_x, c_y, c_z = df.columns[:4]
-    assert c_id is not None and c_x is not None and c_y is not None and c_z is not None
+        c_id, c_X, c_Y, c_Z = df.columns[:4]
+    assert c_id is not None and c_X is not None and c_Y is not None and c_Z is not None
     nodes = {}
     for _, r in df.iterrows():
         try:
             num = int(float(str(r[c_id]).replace(",", ".")))
             xyz = tuple(float(str(r[c]).replace(",", ".")) * length_factor_m(c, COORD_TO_M)
-                        for c in (c_x, c_y, c_z))
+                        for c in (c_X, c_Y, c_Z))
         except ValueError:
             continue
         nodes[num] = xyz
@@ -700,8 +747,8 @@ def load_nodes(path: str) -> dict:
 def element_lengths(
     df: pd.DataFrame,
     nodes: dict,
-    find_braces_y: bool = FIND_BRACES_Y,
-    find_braces_z: bool = FIND_BRACES_Z,
+    find_braces_y: bool = FIND_BRACES_y,
+    find_braces_z: bool = FIND_BRACES_z,
     force_jump_tol_kN: float = FORCE_JUMP_TOL_KN,
     moment_jump_tol_kNm: float = MOMENT_JUMP_TOL_KNM,
 ) -> tuple:
@@ -768,8 +815,8 @@ def element_lengths(
         node_to_elems[nj].append(elem)
 
     # Два графа смежности:
-    # adj_y — отсутствие раскреплений в плоскости X-Z (изгиб относительно оси Y: N, Vz, My)
-    # adj_z — отсутствие раскреплений в плоскости X-Y (изгиб относительно оси Z: N, Vy, Mz)
+    # adj_y — отсутствие раскреплений в плоскости x-z (изгиб относительно оси y: N, Vz, My)
+    # adj_z — отсутствие раскреплений в плоскости x-y (изгиб относительно оси z: N, Vy, Mz)
     adj_y = defaultdict(set)
     adj_z = defaultdict(set)
     for node, elems in node_to_elems.items():
@@ -818,10 +865,10 @@ def safe_name(text: str) -> str:
 
 
 def _brace_status_text() -> str:
-    y_str = "поиск вкл" if FIND_BRACES_Y else "откл (суперэлемент)"
-    z_str = "поиск вкл" if FIND_BRACES_Z else "откл (суперэлемент)"
-    base = f"Ly (пл. X-Z): {y_str}; Lz (пл. X-Y): {z_str}"
-    if FIND_BRACES_Y or FIND_BRACES_Z:
+    y_str = "поиск вкл" if FIND_BRACES_y else "откл (суперэлемент)"
+    z_str = "поиск вкл" if FIND_BRACES_z else "откл (суперэлемент)"
+    base = f"Ly (пл. x-z): {y_str}; Lz (пл. x-y): {z_str}"
+    if FIND_BRACES_y or FIND_BRACES_z:
         return f"{base} [пороги: {FORCE_JUMP_TOL_KN} кН, {MOMENT_JUMP_TOL_KNM} кН·м]"
     return base
 
@@ -837,11 +884,12 @@ def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: 
             ("Нагрузки для растянутых (табл. 33)", TENSION_LOAD),
             ("Группа 4, +10% к гибкости (п. 10.4.2)", "да" if STRUCTURE_GROUP_4 else "нет"),
             ("Кривая устойчивости", CURVE),
+            ("Прокатный двутавр: формула (7а), gamma_res", "да" if ROLLED_I_BEAM else "нет, формула (7)"),
             ("Тип сечения (табл. Д.2)", SECTION_TYPE_D2),
             ("Af/Aw (табл. Д.2)", AF_AW if AF_AW is not None else "не требуется (типы 1-4)"),
             ("a1/h (табл. Д.2)", A1_H if SECTION_TYPE_D2 in (6, 7) else "не используется"),
             ("Ry, МПа", RY), ("E, МПа", E), ("gamma_c", GAMMA_C),
-            ("mu_y", MU_Y), ("mu_z", MU_Z),
+            ("mu_y", MU_y), ("mu_z", MU_z),
             ("A, мм2", round(sec["A"], 2)), ("Iy, мм4", round(sec["Iy"], 1)),
             ("Iz, мм4", round(sec["Iz"], 1)),
             ("Wy, мм3", round(sec["Wy"], 1)), ("Wz, мм3", round(sec["Wz"], 1)),
@@ -903,6 +951,9 @@ def main():
         raise SystemExit('Ошибка: CURVE должен быть "a", "b" или "c".')
     if SECTION_TYPE_D2 not in range(1, 12):
         raise SystemExit("Ошибка: SECTION_TYPE_D2 должен быть целым числом от 1 до 11 (табл. Д.2 СП 16).")
+    if ROLLED_I_BEAM and SECTION_TYPE_D2 not in (5, 8):
+        raise SystemExit("Ошибка: ROLLED_I_BEAM = True (формула (7а)) допустимо только для прокатных "
+                         "двутавров (SECTION_TYPE_D2 = 5 или 8).")
     if SECTION_TYPE_D2 >= 5 and AF_AW is None:
         raise SystemExit(
             f"Ошибка: для типа сечения SECTION_TYPE_D2={SECTION_TYPE_D2} по табл. Д.2 СП 16 "
@@ -918,8 +969,8 @@ def main():
     lengths, length_problems = element_lengths(
         df,
         nodes,
-        find_braces_y=FIND_BRACES_Y,
-        find_braces_z=FIND_BRACES_Z,
+        find_braces_y=FIND_BRACES_y,
+        find_braces_z=FIND_BRACES_z,
         force_jump_tol_kN=FORCE_JUMP_TOL_KN,
         moment_jump_tol_kNm=MOMENT_JUMP_TOL_KNM,
     )
@@ -948,11 +999,12 @@ def main():
         sec.update({
             "role": ROLE,
             "curve": CURVE,
+            "rolled_i": ROLLED_I_BEAM,
             "sec_type_d2": SECTION_TYPE_D2,
             "af_aw": AF_AW,
             "a1_h": A1_H,
-            "cy": PLASTIC_CY,
-            "cz": PLASTIC_CZ,
+            "cy": PLASTIC_cy,
+            "cz": PLASTIC_cz,
             "n": PLASTIC_N,
         })
         results = []
