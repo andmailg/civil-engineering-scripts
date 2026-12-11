@@ -48,8 +48,10 @@ E = 206000.0     # Модуль упругости стали E, МПа
 # (или по разделам 16-18 для опор ВЛ и т.п.); если ни одна позиция не подходит — 1.0.
 # Значения табл. 1 учитываются раздельно и совместно не применяются (прим. 1).
 GAMMA_C = 0.85
+
 MU_y = 1.0       # Коэффициент расчётной длины mu_y (изгиб относительно оси y, в плоскости x-z)
 MU_z = 2.0       # Коэффициент расчётной длины mu_z (изгиб относительно оси z, в плоскости x-y)
+
 # Роль элемента (для предельной гибкости, табл. 32 и 33 СП 16.13330.2017).
 # Ключ -> позиции таблиц 32 (сжатые) / 33 (растянутые):
 #   "column"           - основные колонны                                   (32: поз. 4;  33: нет, как поз. 5)
@@ -70,37 +72,28 @@ MU_z = 2.0       # Коэффициент расчётной длины mu_z (и
 #                                                                            (32: поз. 1а; 33: поз. 6)
 #   "line_member"      - ВЛ/ОРУ/КС: прочие элементы опор                      (32: поз. 2а; 33: поз. 7)
 ROLE = "column"
+
 # Тип нагрузок для предельной гибкости растянутых элементов (табл. 33):
 #   "static" - статические; "dynamic" - динамические, приложенные непосредственно
 #   к конструкции; "crane" - от кранов и железнодорожных составов.
 # Для ролей wind_tee, line_chord, line_member в табл. 33 задан только столбец "dynamic".
 # Примечания 1-3 и 5 к табл. 33 не реализованы (проверка гибкости ведётся в обеих плоскостях - в запас).
 TENSION_LOAD = "static"
+
 # П. 10.4.2: для конструкций группы 4 (приложение В СП 16) предельная гибкость повышается на 10%.
 STRUCTURE_GROUP_4 = False
-# ==============================================================================
-# ТИП СЕЧЕНИЯ ДЛЯ КРИВОЙ УСТОЙЧИВОСТИ (табл. 7 СП 16.13330.2017)
-# ==============================================================================
-# Задаётся по-русски. Допустимые значения и соответствующие кривые по осям:
-#   "прокатный двутавр"          -> ось x-x: "b" (или "a" при h>500), ось y-y: "b"
-#   "сварной двутавр"            -> "b" / "b"
-#   "коробчатое сечение"         -> "b" / "b"
-#   "круглая труба"              -> "a" / "a"
-#   "профильная труба"           -> "a" / "a"
-#   "уголок"                     -> "c" / "c"
-#   "швеллер"                    -> "c" / "c"
-#   "крестовое сечение"          -> "c" / "c"
-#   "сплошной круг"              -> "a" / "a"
-#   "сплошной квадрат/ромб"      -> "b" / "b"
-SECTION_TYPE_CURVE = "круглая труба"
 
-# Для прокатных двутавров высотой БОЛЕЕ 500 мм:
-# прим. 1 к табл. 7 — при расчёте в плоскости стенки (ось x-x) принимается тип "a".
-ROLLED_I_H_GT_500 = False
+# Тип поперечного сечения для автоматического выбора кривой по таблице 7 СП 16.
+# "КРУГЛОЕ СПЛОШНОЕ", "ПРЯМОУГОЛЬНОЕ ПОЛОЕ С ЗАКРУГЛЕННЫМИ УГЛАМИ",
+# "КВАДРАТНОЕ СПЛОШНОЕ", "ДВУТАВР ПРОКАТНЫЙ", "ДВУТАВР СВАРНОЙ",
+# "КОРОБЧАТОЕ", "КРЕСТОВОЕ", "УГОЛКОВОЕ", "ШВЕЛЛЕРНОЕ", "ТАВРОВОЕ",
+# "ПРОЧЕЕ ОТКРЫТОЕ ТОНКОСТЕННОЕ".
+SECTION_TYPE = "КРУГЛОЕ СПЛОШНОЕ"
 
-# Прокатный двутавр (п. 7.1.3): расчёт на устойчивость при центральном сжатии
-# допускается выполнять по формуле (7а) с коэффициентом gamma_res.
-ROLLED_I_BEAM = (SECTION_TYPE_CURVE == "прокатный двутавр")
+# Геометрическая высота сечения для условия h > 500 мм берётся автоматически из файла
+# SECTIONS_FILE по расстояниям до крайних волокон (Cyp/Cym, Czp/Czm).
+# Для прокатного двутавра формула (7а) и gamma_res включаются автоматически по SECTION_TYPE.
+# gamma_res применяется только в проверке устойчивости при центральном сжатии.
 
 # --- Параметры для расчёта коэффициента eta по таблице Д.2 СП 16.13330.2017 ---
 # Тип сечения по табл. Д.2 (целое число от 1 до 11):
@@ -143,6 +136,43 @@ CURVE_COEFF = {"a": (0.03, 0.06), "b": (0.04, 0.09), "c": (0.04, 0.14)}
 # Условная гибкость, свыше которой phi по формуле (8) принимается не более 7.6 / lam_bar^2
 PHI_CAP_LAMBDA = {"a": 3.8, "b": 4.4, "c": 5.8}
 
+
+SECTION_CURVE_TYPES = {
+    "КРУГЛОЕ СПЛОШНОЕ": "a",
+    "ПРЯМОУГОЛЬНОЕ ПОЛОЕ С ЗАКРУГЛЕННЫМИ УГЛАМИ": "a",
+    "КВАДРАТНОЕ СПЛОШНОЕ": "b",
+    "ДВУТАВР ПРОКАТНЫЙ": "b",
+    "ДВУТАВР СВАРНОЙ": "b",
+    "КОРОБЧАТОЕ": "b",
+    "КРЕСТОВОЕ": "b",
+    "ТАВРОВОЕ": "c",
+    "УГОЛКОВОЕ": "c",
+    "ШВЕЛЛЕРНОЕ": "c",
+    "ПРОЧЕЕ ОТКРЫТОЕ ТОНКОСТЕННОЕ": "c",
+}
+
+
+def get_stability_curve(section_type: str, plane: str, iy: float, iz: float,
+                        section_height_mm: float = 0.0) -> str:
+    """Тип кривой a/b/c по табл. 7 СП 16 для заданной формы и плоскости.
+
+    plane='y' соответствует изгибу относительно y в плоскости x-z (Iy);
+    plane='z' — изгибу относительно z в плоскости x-y (Iz).
+    Для прокатного двутавра в плоскости меньшей жесткости принимается c;
+    в плоскости стенки — b, а при h > 500 мм — a (примечание 1).
+    """
+    name = str(section_type).strip().upper()
+    if name not in SECTION_CURVE_TYPES:
+        raise ValueError(f"Неизвестный SECTION_TYPE={section_type!r}; допустимо: {list(SECTION_CURVE_TYPES)}")
+    if plane not in ("y", "z"):
+        raise ValueError("plane должен быть 'y' или 'z'.")
+    if name == "ДВУТАВР ПРОКАТНЫЙ":
+        wall_plane = (iy >= iz) if plane == "y" else (iz >= iy)
+        if not wall_plane:
+            return "c"
+        return "a" if section_height_mm > 500.0 else "b"
+    return SECTION_CURVE_TYPES[name]
+
 # Табл. 32 и 33 СП 16.13330.2017 (с Изм. 2, 6):
 #   роль -> ((a, b) для сжатых: lam_u = a - b * alpha, (статические, динамические, краны) для растянутых).
 # alpha = N / (phi * A * Ry * gamma_c), но не менее 0.5 (в соответствующих случаях phi -> phi_e).
@@ -166,36 +196,6 @@ TENSION_LOAD_INDEX = {"static": 0, "dynamic": 1, "crane": 2}
 # 2. ФУНКЦИИ НОРМАТИВНОГО РАСЧЁТА ПО СП 16.13330.2017
 # ==============================================================================
 
-CURVE_MAP = {
-    "прокатный двутавр":     ("b", "b"),
-    "сварной двутавр":       ("b", "b"),
-    "коробчатое сечение":    ("b", "b"),
-    "круглая труба":         ("a", "a"),
-    "профильная труба":      ("a", "a"),
-    "уголок":                ("c", "c"),
-    "швеллер":               ("c", "c"),
-    "крестовое сечение":     ("c", "c"),
-    "сплошной круг":         ("a", "a"),
-    "сплошной квадрат/ромб": ("b", "b"),
-}
-
-def get_curves_for_section(sec_type_ru: str, rolled_i_h_gt_500: bool) -> tuple:
-    """Определяет кривые устойчивости (curve_y, curve_z) по типу сечения.
-    Для прокатного двутавра высотой >500 мм в плоскости стенки (ось y-y) — тип 'a'
-    (прим. 1 к табл. 7 СП 16).
-
-    Возвращает (curve_y, curve_z) — строки 'a'/'b'/'c'.
-    НЕ путать с sec['cy']/sec['cz'] — пластическими коэффициентами из табл. Е.1."""
-    key = sec_type_ru.strip().lower()
-    if key not in CURVE_MAP:
-        raise SystemExit(
-            f"Ошибка: неизвестный тип сечения SECTION_TYPE_CURVE={sec_type_ru!r}.\n"
-            f"Допустимые значения: {list(CURVE_MAP)}"
-        )
-    curve_y, curve_z = CURVE_MAP[key]
-    if key == "прокатный двутавр" and rolled_i_h_gt_500:
-        curve_y = "a"                    # плоскость стенки (ось y-y)
-    return curve_y, curve_z
 
 def _collect_chain_lengths(seg_lengths: dict, adj: dict) -> dict:
     """Суммирует длины сегментов по компонентам связности графа adj."""
@@ -437,128 +437,181 @@ def check_element_sp16(
     N_kN: float, My_kNm: float, Mz_kNm: float, Vy_kN: float, Vz_kN: float,
     sec: dict, Ly_m: float, Lz_m: float,
 ) -> dict:
+    """Проверка стержня произвольного сечения по СП 16.13330.2017.
+    Характеристики сечения (sec) берутся из файла, в мм / мм2 / мм3 / мм4.
+    Знак N: отрицательный = сжатие, положительный = растяжение (стандарт midas)."""
     A, Wy, Wz = sec["A"], sec["Wy"], sec["Wz"]
     role = sec["role"]
-    curve_y, curve_z = sec["curve_y"], sec["curve_z"]   # <<< кривые устойчивости
-    # sec["cy"], sec["cz"] — пластические коэффициенты (табл. Е.1), остаются без изменений
+    section_height_mm = sec["section_height_mm"]
+    is_rolled_i_beam = sec["section_type"] == "ДВУТАВР ПРОКАТНЫЙ"
+    curve_y = get_stability_curve(sec["section_type"], "y", sec["Iy"], sec["Iz"], section_height_mm)
+    curve_z = get_stability_curve(sec["section_type"], "z", sec["Iy"], sec["Iz"], section_height_mm)
 
+    # Усилия в Н и Н*мм
     N = N_kN * 1e3
     My, Mz = abs(My_kNm) * 1e6, abs(Mz_kNm) * 1e6
     M_res = math.hypot(My, Mz)
     Vy, Vz = abs(Vy_kN) * 1e3, abs(Vz_kN) * 1e3
     R = RY * GAMMA_C
 
-    # Расчётные длины и гибкости по двум осям
+    # Расчётная длина и гибкости по обеим осям
     Lef_y = Ly_m * 1000.0 * MU_y
     Lef_z = Lz_m * 1000.0 * MU_z
-    lam_y = Lef_y / sec["ry"]
-    lam_z = Lef_z / sec["rz"]
+    lam_y, lam_z = Lef_y / sec["ry"], Lef_z / sec["rz"]
+    lam = max(lam_y, lam_z)
     lam_bar_y = lam_y * math.sqrt(RY / E)
     lam_bar_z = lam_z * math.sqrt(RY / E)
-    lam_bar_max = max(lam_bar_y, lam_bar_z)
-
-    # >>> РАЗДЕЛЬНЫЕ коэффициенты продольного изгиба по осям <<<
+    lam_bar = max(lam_bar_y, lam_bar_z)
     phi_y = calc_phi(lam_bar_y, curve_y)
     phi_z = calc_phi(lam_bar_z, curve_z)
-    phi_min = min(phi_y, phi_z)
-
-    # gamma_res — по худшей условной гибкости (как и было)
-    gamma_res = calc_gamma_res(lam_bar_max, RY) if sec["rolled_i"] else 1.0
+    phi = min(phi_y, phi_z)
+    gamma_res_y = calc_gamma_res(lam_bar_y, RY) if is_rolled_i_beam else 1.0
+    gamma_res_z = calc_gamma_res(lam_bar_z, RY) if is_rolled_i_beam else 1.0
 
     is_compressed = N < -1.0
     N_comp = abs(N) if is_compressed else 0.0
 
-    # 1. Прочность
+    # 1. Прочность при совместном действии N, My, Mz (п. 9.1.1, формулы (105), (106))
     k_elastic = abs(N) / (A * R) + My / (Wy * R) + Mz / (Wz * R)
     k_strength = k_elastic
 
-    # 2. Сдвиг
+    # 2. Сдвиг: tau = Q / Av по каждой оси, tau <= Rs * gamma_c (формула (42))
     tau_over_rs = max(Vy / sec["Avy"], Vz / sec["Avz"]) / RS
     k_shear = tau_over_rs / GAMMA_C
 
-    # Пластическая проверка — использует sec["cy"], sec["cz"], sec["n"] (табл. Е.1)
+    # Пластическая формула (105) допустима только при tau <= 0.5 Rs (п. 9.1.1)
     if ((not is_compressed) and tau_over_rs <= 0.5
             and all(sec.get(k) is not None for k in ("cy", "cz", "n"))):
         k_plast = ((abs(N) / (A * R)) ** sec["n"]
                    + My / (sec["cy"] * Wy * R) + Mz / (sec["cz"] * Wz * R))
         k_strength = min(k_elastic, k_plast)
 
-    # 3. Устойчивость
+    # 3. Устойчивость при сжатии
     k_stab_axial = 0.0
+    k_stab_axial_y = 0.0
+    k_stab_axial_z = 0.0
     k_stab_ecc = 0.0
+    k_stab_ecc_y = 0.0
+    k_stab_ecc_z = 0.0
+    phi_e_y = math.nan
+    phi_e_z = math.nan
     eta_val = ""
     note = ""
-    phi_for_alpha = phi_min
-
+    phi_for_alpha = phi  # для alpha в табл. 32 при внецентренном сжатии берётся phi_e
     if is_compressed:
-        # Центральное сжатие — по худшей плоскости
-        k_stab_axial = N_comp / (gamma_res * phi_min * A * R)
+        # Центральное сжатие: формула (7) отдельно для каждой плоскости.
+        k_stab_axial_y = N_comp / (gamma_res_y * phi_y * A * R)
+        k_stab_axial_z = N_comp / (gamma_res_z * phi_z * A * R)
+        k_stab_axial = max(k_stab_axial_y, k_stab_axial_z)
+        # Внецентренное сжатие (п. 9.2.2): расчёт раздельно в каждой плоскости.
+        # Для плоскости x-z используются My, Wy, lambda_bar_y; для x-y — Mz, Wz, lambda_bar_z.
+        if My > 1.0 or Mz > 1.0:
+            plane_results = {}
+            for plane, moment, section_modulus, lambda_plane, phi_plane in (
+                ("y", My, Wy, lam_bar_y, phi_y),
+                ("z", Mz, Wz, lam_bar_z, phi_z),
+            ):
+                if moment <= 1.0:
+                    plane_results[plane] = {
+                        "m": 0.0, "eta": 0.0, "m_ef": 0.0,
+                        "phi_e": phi_plane,
+                        "k": N_comp / (phi_plane * A * R), "error": "",
+                    }
+                    continue
 
-        # Внецентренное сжатие
-        if M_res > 1.0:
-            W_min = min(Wy, Wz)
-            m = (M_res / N_comp) * A / W_min
-            eta = calc_eta(
-                sec_type=sec["sec_type_d2"],
-                lambda_bar=lam_bar_max,
-                m=m,
-                af_aw=sec["af_aw"],
-                a1_h=sec["a1_h"],
-            )
-            if math.isnan(eta):
-                eta_val = "Вне табл. Д.2"
-                k_stab_ecc = float("inf")
-                note = (f"Выход за пределы табл. Д.2 СП 16 "
-                        f"(тип={sec['sec_type_d2']}, m={m:.2f}, Af/Aw={sec['af_aw']})")
-            else:
-                eta_val = round(eta, 3)
-                m_ef = eta * m
-                if m_ef <= 20.0:
-                    phi_e = interp_phi_e(lam_bar_max, m_ef)
-                    if math.isnan(phi_e):
-                        k_stab_ecc = float("inf")
-                        note = (f"Выход за пределы табл. Д.3 СП 16 "
-                                f"(усл. гибкость={lam_bar_max:.2f}, m_ef={m_ef:.2f})")
+                m_plane = (moment / N_comp) * A / section_modulus
+                eta_plane = calc_eta(
+                    sec_type=sec["sec_type_d2"],
+                    lambda_bar=lambda_plane,
+                    m=m_plane,
+                    af_aw=sec["af_aw"],
+                    a1_h=sec["a1_h"],
+                )
+                if math.isnan(eta_plane):
+                    plane_results[plane] = {
+                        "m": m_plane, "eta": eta_plane, "m_ef": math.nan,
+                        "phi_e": math.nan, "k": float("inf"),
+                        "error": f"Выход за пределы табл. Д.2 (m={m_plane:.2f})",
+                    }
+                    continue
+
+                m_ef_plane = eta_plane * m_plane
+                if m_ef_plane <= 20.0:
+                    phi_e_plane = interp_phi_e(lambda_plane, m_ef_plane)
+                    if math.isnan(phi_e_plane):
+                        plane_results[plane] = {
+                            "m": m_plane, "eta": eta_plane, "m_ef": m_ef_plane,
+                            "phi_e": math.nan, "k": float("inf"),
+                            "error": (f"Выход за пределы табл. Д.3 "
+                                      f"(условная гибкость={lambda_plane:.2f}, m_ef={m_ef_plane:.2f})"),
+                        }
                     else:
-                        # Прим. 2 к табл. Д.3: phi_e не более phi (по худшей оси)
-                        phi_e = min(phi_e, phi_min)
-                        phi_for_alpha = phi_e
-                        k_stab_ecc = N_comp / (phi_e * A * R)
+                        phi_e_plane = min(phi_e_plane, phi_plane)  # Примечание 2 к табл. Д.3
+                        plane_results[plane] = {
+                            "m": m_plane, "eta": eta_plane, "m_ef": m_ef_plane,
+                            "phi_e": phi_e_plane,
+                            "k": N_comp / (phi_e_plane * A * R), "error": "",
+                        }
                 else:
-                    k_stab_ecc = k_strength
-        else:
-            k_stab_ecc = k_stab_axial
+                    # При m_ef > 20 — расчёт как для изгибаемого элемента.
+                    plane_results[plane] = {
+                        "m": m_plane, "eta": eta_plane, "m_ef": m_ef_plane,
+                        "phi_e": math.nan, "k": k_strength, "error": "m_ef > 20",
+                    }
 
-    # 4. Предельная гибкость
+            k_stab_ecc_y = plane_results["y"]["k"]
+            k_stab_ecc_z = plane_results["z"]["k"]
+            k_stab_ecc = max(k_stab_ecc_y, k_stab_ecc_z)
+            eta_val = (f"y={plane_results['y']['eta']:.3f}; "
+                       f"z={plane_results['z']['eta']:.3f}")
+            phi_e_y = plane_results["y"]["phi_e"]
+            phi_e_z = plane_results["z"]["phi_e"]
+            valid_phi_e = [v for v in (phi_e_y, phi_e_z) if math.isfinite(v)]
+            if valid_phi_e:
+                phi_for_alpha = min(valid_phi_e)
+            errors = [f"{axis}: {res['error']}" for axis, res in plane_results.items() if res["error"]]
+            if errors:
+                note = "; ".join(errors)
+        else:
+            k_stab_ecc_y = k_stab_axial_y
+            k_stab_ecc_z = k_stab_axial_z
+            phi_e_y, phi_e_z = phi_y, phi_z
+            k_stab_ecc = max(k_stab_ecc_y, k_stab_ecc_z)
+
+    # 4. Предельная гибкость (табл. 32 - сжатые, табл. 33 - растянутые, п. 10.4.1)
     comp_limit, tens_limits = ROLES[role]
     if is_compressed:
         a_u, b_u = comp_limit
-        alpha_u = max(0.5, N_comp / (phi_for_alpha * A * R))
+        alpha_u = max(0.5, N_comp / (phi_for_alpha * A * R))  # alpha не менее 0.5
         lam_u = a_u - b_u * alpha_u
     else:
         lam_u = tens_limits[TENSION_LOAD_INDEX[TENSION_LOAD]]
     if STRUCTURE_GROUP_4:
-        lam_u *= 1.10
-    lam_max = max(lam_y, lam_z)
-    k_slend = lam_max / lam_u
+        lam_u *= 1.10  # п. 10.4.2
+    k_slend = lam / lam_u
 
     k_max = max(k_strength, k_shear, k_stab_axial, k_stab_ecc, k_slend)
     status = "OK" if k_max <= 1.0 else "НЕ ПРОХОДИТ"
-
     return {
-        "lam_y": round(lam_y, 2),
-        "lam_z": round(lam_z, 2),
+        "Кривая устойчивости y (пл. x-z)": curve_y,
+        "Кривая устойчивости z (пл. x-y)": curve_z,
         "lam_bar_y": round(lam_bar_y, 3),
         "lam_bar_z": round(lam_bar_z, 3),
-        "curve_y": curve_y,
-        "curve_z": curve_z,
         "phi_y": round(phi_y, 4),
         "phi_z": round(phi_z, 4),
-        "gamma_res": round(gamma_res, 4),
-        "eta (табл. Д.2)": eta_val,
+        "phi (мин. по плоскостям)": round(phi, 4),
+        "gamma_res_y": round(gamma_res_y, 4),
+        "gamma_res_z": round(gamma_res_z, 4),
+        "eta (табл. Д.2), y/z": eta_val,
+        "phi_e_y (табл. Д.3)": round(phi_e_y, 4) if math.isfinite(phi_e_y) else "—",
+        "phi_e_z (табл. Д.3)": round(phi_e_z, 4) if math.isfinite(phi_e_z) else "—",
+        "Устойч. внецентр. сжатие y": round(k_stab_ecc_y, 3) if math.isfinite(k_stab_ecc_y) else "Вне табл. Д.2/Д.3",
+        "Устойч. внецентр. сжатие z": round(k_stab_ecc_z, 3) if math.isfinite(k_stab_ecc_z) else "Вне табл. Д.2/Д.3",
         "Прочность (N+M)": round(k_strength, 3),
         "Сдвиг (Q)": round(k_shear, 3),
-        "Устойч. сжатие (phi)": round(k_stab_axial, 3),
+        "Устойч. сжатие y (phi_y)": round(k_stab_axial_y, 3),
+        "Устойч. сжатие z (phi_z)": round(k_stab_axial_z, 3),
+        "Устойч. сжатие (макс.)": round(k_stab_axial, 3),
         "Устойч. сж+изг (phi_e)": (round(k_stab_ecc, 3) if math.isfinite(k_stab_ecc)
                                    else "Вне табл. Д.2/Д.3"),
         "Гибкость (lam/lam_u)": round(k_slend, 3),
@@ -566,6 +619,7 @@ def check_element_sp16(
         "Статус СП 16": status,
         "Примечание": note,
     }
+
 
 # ==============================================================================
 # 3. ЗАГРУЗКА ФАЙЛОВ И ФОРМИРОВАНИЕ ОТЧЁТА
@@ -762,6 +816,9 @@ def load_section_table(path: str) -> tuple:
                     raise ValueError(f"значение в столбце «{c_str[key]}» должно быть > 0")
             sec["Wy"] = sec["Iy"] / max(sec["Czp"], sec["Czm"])
             sec["Wz"] = sec["Iz"] / max(sec["Cyp"], sec["Cym"])
+            # Высота профиля — полный габарит по обеим локальным поперечным осям.
+            # Это позволяет учитывать поворот сечения в модели без отдельной константы.
+            sec["section_height_mm"] = max(sec["Cyp"] + sec["Cym"], sec["Czp"] + sec["Czm"])
             sec["ry"] = math.sqrt(sec["Iy"] / sec["A"])
             sec["rz"] = math.sqrt(sec["Iz"] / sec["A"])
             by_id[sid] = sec
@@ -939,12 +996,9 @@ def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: 
             ("Роль элементов", ROLE),
             ("Нагрузки для растянутых (табл. 33)", TENSION_LOAD),
             ("Группа 4, +10% к гибкости (п. 10.4.2)", "да" if STRUCTURE_GROUP_4 else "нет"),
-            ("Тип сечения (табл. 7, по-русски)", SECTION_TYPE_CURVE),
-            ("Кривая устойчивости (ось y-y)", sec["curve_y"]),
-            ("Кривая устойчивости (ось z-z)", sec["curve_z"]),
-            ("Прокатный двутавр h>500 -> тип 'a' для оси y-y (прим. 1 табл. 7)",
-             "ДА" if ROLLED_I_H_GT_500 else "нет"),
-            ("Прокатный двутавр: формула (7а), gamma_res", "да" if ROLLED_I_BEAM else "нет, формула (7)"),
+            ("Тип сечения для кривой устойчивости (табл. 7)", SECTION_TYPE),
+            ("Габаритная высота сечения по файлу, мм", round(sec["section_height_mm"], 2)),
+            ("Формула (7а), gamma_res для прокатного двутавра", "да" if SECTION_TYPE == "ДВУТАВР ПРОКАТНЫЙ" else "не применяется"),
             ("Тип сечения (табл. Д.2)", SECTION_TYPE_D2),
             ("Af/Aw (табл. Д.2)", AF_AW if AF_AW is not None else "не требуется (типы 1-4)"),
             ("a1/h (табл. Д.2)", A1_H if SECTION_TYPE_D2 in (6, 7) else "не используется"),
@@ -958,7 +1012,6 @@ def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: 
         ]
     if section_error:
         param_rows.append(("СООБЩЕНИЕ", section_error))
-
     params_df = pd.DataFrame(param_rows, columns=["Параметр", "Значение"])
 
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
@@ -974,16 +1027,13 @@ def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: 
             res_df = res_df.drop(columns=["_sort_k"])
             summary_df.to_excel(writer, sheet_name="Сводка по элементам", index=False)
             res_df.to_excel(writer, sheet_name="Полный расчёт", index=False)
-
         params_df.to_excel(writer, sheet_name="Сечение и параметры", index=False)
-
         if not skipped_df.empty or res_df.empty:
             skipped_df.to_excel(writer, sheet_name="Не рассчитано", index=False)
 
         green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
         red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
         bold_font = Font(bold=True)
-
         for sheet_name in writer.sheets:
             ws = writer.sheets[sheet_name]
             for cell in ws[1]:
@@ -991,7 +1041,6 @@ def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: 
             for col in ws.columns:
                 max_len = max(len(str(cell.value or "")) for cell in col)
                 ws.column_dimensions[col[0].column_letter].width = min(max_len, 80) + 4
-
             if sheet_name in ("Сводка по элементам", "Полный расчёт"):
                 headers = [c.value for c in ws[1]]
                 status_col_idx = headers.index("Статус СП 16") + 1
@@ -1002,8 +1051,8 @@ def write_report(path: str, sec: dict | None, res_df: pd.DataFrame, skipped_df: 
                 for r in range(2, ws.max_row + 1):
                     ws.cell(row=r, column=2).fill = red_fill
 
+
 def main():
-    # --- Валидация настроек ---
     if ROLE not in ROLES:
         raise SystemExit(f"Ошибка: ROLE должен быть одним из {list(ROLES)}.")
     if TENSION_LOAD not in TENSION_LOAD_INDEX:
@@ -1012,16 +1061,10 @@ def main():
         ok = [k for k, i in TENSION_LOAD_INDEX.items() if ROLES[ROLE][1][i] is not None]
         raise SystemExit(f"Ошибка: для роли {ROLE!r} в табл. 33 нет предельной гибкости при нагрузках "
                          f"{TENSION_LOAD!r}; допустимо: {ok}.")
-    if SECTION_TYPE_CURVE.strip().lower() not in CURVE_MAP:
-        raise SystemExit(
-            f"Ошибка: неизвестный тип сечения SECTION_TYPE_CURVE={SECTION_TYPE_CURVE!r}.\n"
-            f"Допустимые значения: {list(CURVE_MAP)}"
-        )
+    if SECTION_TYPE not in SECTION_CURVE_TYPES:
+        raise SystemExit("Ошибка: SECTION_TYPE должен быть одним из: " + ", ".join(SECTION_CURVE_TYPES))
     if SECTION_TYPE_D2 not in range(1, 12):
         raise SystemExit("Ошибка: SECTION_TYPE_D2 должен быть целым числом от 1 до 11 (табл. Д.2 СП 16).")
-    if ROLLED_I_BEAM and SECTION_TYPE_D2 not in (5, 8):
-        raise SystemExit("Ошибка: ROLLED_I_BEAM = True (формула (7а)) допустимо только для прокатных "
-                         "двутавров (SECTION_TYPE_D2 = 5 или 8).")
     if SECTION_TYPE_D2 >= 5 and AF_AW is None:
         raise SystemExit(
             f"Ошибка: для типа сечения SECTION_TYPE_D2={SECTION_TYPE_D2} по табл. Д.2 СП 16 "
@@ -1030,7 +1073,6 @@ def main():
     if SECTION_TYPE_D2 in (6, 7) and not (0.0 <= A1_H <= 0.15):
         raise SystemExit("Ошибка: для типов сечений 6 и 7 отношение A1_H (a1/h) должно быть в пределах 0..0.15.")
 
-    # --- Загрузка данных ---
     print(f"Чтение файла усилий {FORCES_FILE}...")
     df = load_forces_csv(FORCES_FILE)
     elements = sorted(df["Elem"].unique())
@@ -1058,33 +1100,23 @@ def main():
         for _, r in skipped_df.head(5).iterrows():
             print(f"  элемент {r['Элемент №']}: {r['Сообщение']}")
 
-    # --- Расчёт по каждому сечению ---
     for sid in ids:
         if sid in sec_errors:
             out = os.path.join(BASE_DIR, f"{OUTPUT_PREFIX}_{sid}.xlsx")
             print(f"Сечение ID {sid}: {sec_errors[sid]} — расчёт не выполнен.")
             write_report(out, None, pd.DataFrame(), skipped_df, section_error=sec_errors[sid])
             continue
-
         sec = dict(by_id[sid])
-
-        # >>> Кривые устойчивости определяются индивидуально для каждого сечения <<<
-        curve_y, curve_z = get_curves_for_section(SECTION_TYPE_CURVE, ROLLED_I_H_GT_500)
-
         sec.update({
-            "name": sec.get("name", f"ID {sid}"),
             "role": ROLE,
-            "curve_y": curve_y,              # кривая устойчивости для оси y-y
-            "curve_z": curve_z,              # кривая устойчивости для оси z-z
-            "rolled_i": ROLLED_I_BEAM,
+            "section_type": SECTION_TYPE,
             "sec_type_d2": SECTION_TYPE_D2,
             "af_aw": AF_AW,
             "a1_h": A1_H,
-            "cy": PLASTIC_cy,                # пластический коэффициент (табл. Е.1)
-            "cz": PLASTIC_cz,                # пластический коэффициент (табл. Е.1)
+            "cy": PLASTIC_cy,
+            "cz": PLASTIC_cz,
             "n": PLASTIC_N,
         })
-
         results = []
         for _, row in df.iterrows():
             elem = row["Elem"]
@@ -1108,11 +1140,9 @@ def main():
                 "Mz, кНм": round(float(row["Mz"]), 2),
                 **res,
             })
-
         res_df = pd.DataFrame(results)
         out = os.path.join(BASE_DIR, f"{OUTPUT_PREFIX}_{sid}_{safe_name(sec['name'])}.xlsx")
         write_report(out, sec, res_df, skipped_df)
-
         if res_df.empty:
             print(f"[{sec['name']}] ни один элемент не рассчитан -> {out}")
         else:
@@ -1122,8 +1152,8 @@ def main():
             print(f"[{sec['name']}] макс. коэф. {worst['Макс. коэф. исп.']} "
                   f"(элемент {worst['Элемент №']}, {worst['Сочетание']}); "
                   f"не проходят: {n_fail} из {res_df['Элемент №'].nunique()} -> {out}")
-
     print("Готово.")
+
 
 if __name__ == "__main__":
     main()
