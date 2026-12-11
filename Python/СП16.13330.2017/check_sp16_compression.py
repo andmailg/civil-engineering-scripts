@@ -612,7 +612,7 @@ def check_element_sp16(
         "Устойч. сжатие y (phi_y)": round(k_stab_axial_y, 3),
         "Устойч. сжатие z (phi_z)": round(k_stab_axial_z, 3),
         "Устойч. сжатие (макс.)": round(k_stab_axial, 3),
-        "Устойч. сж+изг (phi_e)": (round(k_stab_ecc, 3) if math.isfinite(k_stab_ecc)
+        "Устойч. сж+изг (макс.)": (round(k_stab_ecc, 3) if math.isfinite(k_stab_ecc)
                                    else "Вне табл. Д.2/Д.3"),
         "Гибкость (lam/lam_u)": round(k_slend, 3),
         "Макс. коэф. исп.": round(k_max, 3) if math.isfinite(k_max) else "Вне табл. Д.2/Д.3",
